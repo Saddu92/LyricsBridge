@@ -1,0 +1,61 @@
+#lyricbridge-subtitle {
+  position: absolute;
+
+  bottom: 15%;
+  left: 50%;
+
+  transform: translateX(-50%);
+
+  max-width: 85%;
+  width: max-content;
+
+  padding: 12px 20px;
+
+  background: rgba(0, 0, 0, 0.82);
+
+  border-radius: 8px;
+
+  color: white;
+
+  font-family: Arial, sans-serif;
+
+  font-size: 18px;
+  line-height: 1.5;
+
+  text-align: center;
+
+  z-index: 1000;
+
+  pointer-events: none;
+
+  overflow-wrap: anywhere;
+}
+
+
+#lyricbridge-subtitle .lb-original-line {
+  color: #d1d5db;
+
+  font-size: clamp(13px, 1.5vw, 18px);
+
+  font-weight: 400;
+}
+
+
+#lyricbridge-subtitle .lb-translated-line {
+  color: #ffffff;
+
+  font-size: clamp(17px, 2vw, 24px);
+
+  font-weight: 600;
+
+  margin-top: 4px;
+}
+
+
+#lyricbridge-subtitle .lb-translation-status {
+  color: #facc15;
+
+  font-size: 12px;
+
+  margin-top: 5px;
+}
