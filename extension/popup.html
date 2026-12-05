@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  >
+
+  <title>LyricBridge</title>
+
+  <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+
+  <main class="container">
+
+    <header class="header">
+
+      <div class="logo">LB</div>
+
+      <div>
+        <h1>LyricBridge</h1>
+        <p>Music beyond languages</p>
+      </div>
+
+    </header>
+
+
+    <section class="section">
+
+      <div class="setting-row">
+
+        <div>
+          <h3>Enable subtitles</h3>
+          <p>Display lyrics on YouTube</p>
+        </div>
+
+        <label class="switch">
+
+          <input
+            type="checkbox"
+            id="enabled"
+            aria-label="Enable subtitles"
+          >
+
+          <span class="slider"></span>
+
+        </label>
+
+      </div>
+
+    </section>
+
+
+    <section class="section">
+
+      <h3 class="section-title">
+        Lyrics format
+      </h3>
+
+      <label class="radio-option">
+
+        <input
+          type="radio"
+          name="lyricsFormat"
+          value="original"
+        >
+
+        <div>
+          <strong>Original language</strong>
+          <p>Lyrics in their native script</p>
+        </div>
+
+      </label>
+
+
+      <label class="radio-option">
+
+        <input
+          type="radio"
+          name="lyricsFormat"
+          value="roman"
+        >
+
+        <div>
+          <strong>Transliteration</strong>
+          <p>Lyrics written in English letters</p>
+        </div>
+
+      </label>
+
+
+      <label class="radio-option">
+
+        <input
+          type="radio"
+          name="lyricsFormat"
+          value="none"
+        >
+
+        <div>
+          <strong>Hide source lyrics</strong>
+          <p>Display only English meaning</p>
+        </div>
+
+      </label>
+
+    </section>
+
+
+    <section class="section">
+
+      <div class="setting-row">
+
+        <div>
+          <h3>English translation</h3>
+          <p>Understand the meaning</p>
+        </div>
+
+        <label class="switch">
+
+          <input
+            type="checkbox"
+            id="showTranslation"
+            aria-label="Show English translation"
+          >
+
+          <span class="slider"></span>
+
+        </label>
+
+      </div>
+
+    </section>
+
+
+    <section class="preview-section">
+
+      <h4>SUBTITLE PREVIEW</h4>
+
+      <div class="preview">
+
+        <div id="previewOriginal"></div>
+
+        <div id="previewTranslation"></div>
+
+        <div id="previewDisabled">
+          Subtitles hidden
+        </div>
+
+      </div>
+
+    </section>
+
+
+    <footer>
+
+      <span id="saveStatus"></span>
+
+      <p>LyricBridge v1.4.0</p>
+
+    </footer>
+
+  </main>
+
+  <script src="popup.js"></script>
+
+</body>
+
+</html>

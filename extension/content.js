@@ -9,7 +9,90 @@ let lyricsRequested = false;
 let translationStatus = "idle";
 let translationProvider = null;
 
-let subtitleMode = "both";
+const DEFAULT_SETTINGS = {
+
+  enabled: true,
+
+  lyricsFormat: "roman",
+
+  showTranslation: true
+
+};
+
+
+let subtitleSettings = {
+  ...DEFAULT_SETTINGS
+};
+
+
+async function loadSubtitleSettings() {
+
+  try {
+
+    const data = await chrome.storage.local.get(
+      DEFAULT_SETTINGS
+    );
+
+    subtitleSettings = {
+      ...DEFAULT_SETTINGS,
+      ...data
+    };
+
+    console.log(
+      "[LyricBridge] Settings loaded:",
+      subtitleSettings
+    );
+
+  } catch (error) {
+
+    console.error(
+      "[LyricBridge] Settings error:",
+      error
+    );
+
+  }
+
+}
+
+
+loadSubtitleSettings();
+
+chrome.storage.onChanged.addListener(
+  (changes, areaName) => {
+
+    if (areaName !== "local") return;
+
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+
+      if (changes[key]) {
+
+        subtitleSettings[key] =
+          changes[key].newValue ??
+          DEFAULT_SETTINGS[key];
+
+      }
+
+    }
+
+    console.log(
+      "[LyricBridge] Settings updated:",
+      subtitleSettings
+    );
+
+    const subtitle = document.getElementById(
+      "lyricbridge-subtitle"
+    );
+
+    if (subtitle) {
+
+      delete subtitle.dataset.renderKey;
+
+    }
+
+    syncLyrics();
+
+  }
+);
 
 // 1. Get video ID from URL
 function getUrlVideoId() {
@@ -72,82 +155,162 @@ translationProvider = null;
 
 // 5. Fetch lyrics
 async function loadLyrics(info) {
+
   const version = ++requestVersion;
 
   statusMessage = "Searching for lyrics...";
 
-  const query = cleanSongTitle(info.title);
+  const queries = generateSearchQueries(info.title);
 
   console.log("[LyricBridge] Video info:", info);
-  console.log("[LyricBridge] Search query:", query);
+
+  console.log(
+    "[Lyrics Engine] Generated queries:",
+    queries
+  );
+
+  let bestTrack = null;
+
+  let plainTrack = null;
 
   try {
-    const response = await chrome.runtime.sendMessage({
-      type: "SEARCH_LYRICS",
-      query
-    });
 
-    // Ignore results belonging to previous songs
-    if (
-      version !== requestVersion ||
-      info.videoId !== getUrlVideoId()
-    ) {
-      return;
-    }
+    for (const query of queries) {
 
-    if (!response?.success) {
-      throw new Error(
-        response?.error || "Lyrics request failed"
+      // Stop searching if the user switches songs
+      if (
+        version !== requestVersion ||
+        info.videoId !== getUrlVideoId()
+      ) {
+        return;
+      }
+
+      console.log(
+        "[Lyrics Engine] Searching:",
+        query
       );
+
+      const response =
+        await chrome.runtime.sendMessage({
+          type: "SEARCH_LYRICS",
+          query
+        });
+
+      // Ignore outdated responses
+      if (
+        version !== requestVersion ||
+        info.videoId !== getUrlVideoId()
+      ) {
+        return;
+      }
+
+      if (!response?.success) {
+
+        console.warn(
+          "[Lyrics Engine] Search failed:",
+          query
+        );
+
+        continue;
+      }
+
+      console.log(
+        "[Lyrics Engine] Results:",
+        response.results.length
+      );
+
+     const track = selectIntelligentTrack(
+  response.results,
+  query,
+  info.duration,
+  info.title
+);
+      if (!track) {
+
+        console.warn(
+          "[Lyrics Engine] No suitable match:",
+          query
+        );
+
+        continue;
+      }
+
+      // Prefer synchronized lyrics
+      if (track.syncedLyrics) {
+
+        bestTrack = track;
+
+        console.log(
+          "[Lyrics Engine] Synced lyrics found:",
+          track.trackName
+        );
+
+        break;
+      }
+
+      // Remember plain lyrics and keep searching
+      if (track.plainLyrics && !plainTrack) {
+        plainTrack = track;
+      }
     }
 
-    console.log(
-      "[LyricBridge] Search results:",
-      response.results
-    );
 
-    const track = selectBestTrack(
-      response.results,
-      info.duration
-    );
+    const track = bestTrack || plainTrack;
+
 
     if (!track) {
+
       statusMessage = "No matching lyrics found";
+
+      console.warn(
+        "[Lyrics Engine] All search queries exhausted"
+      );
+
       return;
     }
 
+
     console.log(
-      "[LyricBridge] Selected track:",
+      "[Lyrics Engine] FINAL SELECTED TRACK:",
       track
     );
 
+
     if (!track.syncedLyrics) {
+
       statusMessage =
         "Lyrics found, synchronization unavailable";
 
       return;
     }
 
+
     lyrics = parseLRC(
       track.syncedLyrics,
       info.duration
     );
 
+
     statusMessage = lyrics.length
       ? ""
       : "Unable to parse lyrics";
 
+
     console.log(
-      "[LyricBridge] Parsed lyrics:",
-      lyrics
+      "[Lyrics Engine] Parsed lyrics:",
+      lyrics.length
     );
-if (lyrics.length > 0) {
 
-  requestTranslation(info, version);
 
-}
+    // Existing Gemini-first translation pipeline
+    if (lyrics.length > 0) {
+
+      requestTranslation(info, version);
+
+    }
 
   } catch (error) {
+
     if (
       version !== requestVersion ||
       info.videoId !== getUrlVideoId()
@@ -156,7 +319,7 @@ if (lyrics.length > 0) {
     }
 
     console.error(
-      "[LyricBridge] Lyrics error:",
+      "[Lyrics Engine] Error:",
       error
     );
 
@@ -207,7 +370,10 @@ async function requestTranslation(info, version) {
         line.start === lyrics[index].start &&
         line.end === lyrics[index].end &&
         line.text === lyrics[index].text &&
-        typeof line.translation === "string"
+        typeof line.translation === "string"&&
+        typeof line.transliteration === "string"
+
+
       );
 
     if (!valid) {
@@ -221,11 +387,18 @@ async function requestTranslation(info, version) {
     translationStatus = "success";
 
     translationProvider = response.provider;
-    if (translationProvider === "gemini") {
+   if (translationProvider === "gemini") {
 
   console.log(
     "%c[LyricBridge] GEMINI AI TRANSLATION",
     "color: green; font-size: 15px; font-weight: bold;"
+  );
+
+} else if (translationProvider === "openrouter") {
+
+  console.log(
+    "%c[LyricBridge] NVIDIA NEMOTRON TRANSLATION",
+    "color: #76b900; font-size: 15px; font-weight: bold;"
   );
 
 } else if (translationProvider === "google") {
@@ -233,6 +406,14 @@ async function requestTranslation(info, version) {
   console.warn(
     "[LyricBridge] GOOGLE TRANSLATE FALLBACK"
   );
+
+} else if (translationProvider === "none") {
+
+  console.warn(
+    "[LyricBridge] Translation unavailable. Showing original or Romanized lyrics."
+  );
+
+  translationStatus = "unavailable";
 
 }
 
@@ -333,7 +514,6 @@ window.addEventListener(
   handlePlayerMessage
 );
 
-// 7. Synchronize subtitles
 function syncLyrics() {
 
   const player = getPlayer();
@@ -346,7 +526,30 @@ function syncLyrics() {
   if (!subtitle) return;
 
 
-  // Hide subtitles during advertisements
+  // 1. Get user preferences
+
+  const {
+    enabled,
+    lyricsFormat,
+    showTranslation
+  } = subtitleSettings;
+
+
+  // 2. Hide subtitles if disabled
+
+  if (
+    !enabled ||
+    (lyricsFormat === "none" && !showTranslation)
+  ) {
+
+    subtitle.style.display = "none";
+
+    return;
+  }
+
+
+  // 3. Hide subtitles during advertisements
+
   if (player.classList.contains("ad-showing")) {
 
     subtitle.style.display = "none";
@@ -355,9 +558,12 @@ function syncLyrics() {
   }
 
 
-  // Show lyrics retrieval status
+  // 4. Display lyrics retrieval status
+
   if (statusMessage) {
-delete subtitle.dataset.renderKey;
+
+    delete subtitle.dataset.renderKey;
+
     subtitle.textContent = statusMessage;
 
     subtitle.style.display = "block";
@@ -365,6 +571,8 @@ delete subtitle.dataset.renderKey;
     return;
   }
 
+
+  // 5. Find the current lyric
 
   const currentTime = video.currentTime;
 
@@ -375,7 +583,6 @@ delete subtitle.dataset.renderKey;
   );
 
 
-  // Hide during instrumental sections
   if (!currentLyric?.text) {
 
     subtitle.style.display = "none";
@@ -384,32 +591,74 @@ delete subtitle.dataset.renderKey;
   }
 
 
-  const original = currentLyric.text;
+  // 6. Select original or Romanized lyrics
 
-  const translation =
-    currentLyric.translation || "";
+  let sourceText = "";
 
+
+  if (lyricsFormat === "original") {
+
+    sourceText = currentLyric.text;
+
+  }
+
+
+  if (lyricsFormat === "roman") {
+
+    sourceText =
+      currentLyric.transliteration ||
+      currentLyric.text;
+
+  }
+
+
+  // 7. Handle English translation
+
+  const translation = showTranslation
+    ? currentLyric.translation || ""
+    : "";
+
+
+  const loading =
+    showTranslation &&
+    translationStatus === "loading";
+
+
+  if (!sourceText && !translation && !loading) {
+
+    subtitle.style.display = "none";
+
+    return;
+  }
+
+
+  // 8. Prevent unnecessary DOM updates
 
   const renderKey = JSON.stringify([
+
     currentVideoId,
-    original,
+
+    sourceText,
+
     translation,
-    subtitleMode,
+
+    lyricsFormat,
+
+    showTranslation,
+
     translationStatus
+
   ]);
 
 
-  // Avoid rebuilding DOM every 200ms
   if (subtitle.dataset.renderKey !== renderKey) {
 
     subtitle.replaceChildren();
 
 
-    // Original lyrics
-    if (
-      subtitleMode !== "english" ||
-      !translation
-    ) {
+    // Display original or Romanized lyrics
+
+    if (sourceText) {
 
       const originalLine =
         document.createElement("div");
@@ -417,17 +666,16 @@ delete subtitle.dataset.renderKey;
       originalLine.className =
         "lb-original-line";
 
-      originalLine.textContent = original;
+      originalLine.textContent = sourceText;
 
       subtitle.appendChild(originalLine);
+
     }
 
 
-    // English translation
-    if (
-      translation &&
-      subtitleMode !== "original"
-    ) {
+    // Display English meaning
+
+    if (translation) {
 
       const translatedLine =
         document.createElement("div");
@@ -438,34 +686,37 @@ delete subtitle.dataset.renderKey;
       translatedLine.textContent = translation;
 
       subtitle.appendChild(translatedLine);
+
     }
 
 
-    // Translation loading indicator
-    if (
-      translationStatus === "loading" &&
-      subtitleMode !== "original"
-    ) {
+    // Display translation loading status
 
-      const loading =
+    if (loading) {
+
+      const loadingLine =
         document.createElement("div");
 
-      loading.className =
+      loadingLine.className =
         "lb-translation-status";
 
-      loading.textContent =
+      loadingLine.textContent =
         "Translating to English...";
 
-      subtitle.appendChild(loading);
+      subtitle.appendChild(loadingLine);
+
     }
 
 
     subtitle.dataset.renderKey = renderKey;
+
   }
 
 
   subtitle.style.display = "block";
+
 }
+
 // 8. Main monitoring loop
 const monitoringInterval = setInterval(() => {
   try {

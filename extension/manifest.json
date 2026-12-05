@@ -1,13 +1,22 @@
 {
   "manifest_version": 3,
   "name": "LyricBridge",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Understand music beyond language barriers.",
+
+  "permissions": [
+    "storage"
+  ],
 
   "host_permissions": [
     "https://lrclib.net/*",
     "http://127.0.0.1:5000/*"
   ],
+
+  "action": {
+    "default_title": "LyricBridge",
+    "default_popup": "popup.html"
+  },
 
   "background": {
     "service_worker": "background.js"
@@ -15,13 +24,17 @@
 
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*"],
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
       "js": ["player.js"],
       "world": "MAIN",
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://www.youtube.com/*"],
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
       "js": ["lyrics.js", "content.js"],
       "css": ["styles.css"],
       "world": "ISOLATED",
