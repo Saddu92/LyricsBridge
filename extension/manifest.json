@@ -1,11 +1,16 @@
 {
   "manifest_version": 3,
   "name": "LyricBridge",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Understand music beyond language barriers.",
 
+  "minimum_chrome_version": "116",
+
   "permissions": [
-    "storage"
+    "storage",
+    "tabCapture",
+      "activeTab",
+    "offscreen"
   ],
 
   "host_permissions": [
@@ -35,7 +40,10 @@
       "matches": [
         "https://www.youtube.com/*"
       ],
-      "js": ["lyrics.js", "content.js"],
+      "js": [
+        "lyrics.js",
+        "content.js"
+      ],
       "css": ["styles.css"],
       "world": "ISOLATED",
       "run_at": "document_idle"

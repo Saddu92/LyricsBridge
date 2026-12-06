@@ -30,6 +30,8 @@
     </header>
 
 
+    <!-- ENABLE SUBTITLES -->
+
     <section class="section">
 
       <div class="setting-row">
@@ -55,6 +57,8 @@
 
     </section>
 
+
+    <!-- LYRICS FORMAT -->
 
     <section class="section">
 
@@ -112,6 +116,8 @@
     </section>
 
 
+    <!-- ENGLISH TRANSLATION -->
+
     <section class="section">
 
       <div class="setting-row">
@@ -138,6 +144,55 @@
     </section>
 
 
+    <!-- AUTOMATIC SYNCHRONIZATION -->
+
+    <section class="sync-section">
+
+      <div class="sync-heading">
+        Automatic Synchronization
+      </div>
+
+      <p class="sync-description">
+        Analyze song audio to improve subtitle timing.
+      </p>
+
+      <div class="capture-status">
+
+        <span
+          id="captureIndicator"
+          class="capture-indicator">
+        </span>
+
+        <span id="captureStatus">
+          Checking capture status...
+        </span>
+
+      </div>
+
+      <button
+        id="captureButton"
+        class="capture-button"
+        type="button"
+        disabled
+      >
+        Enable Auto Sync
+      </button>
+
+      <p
+        id="captureError"
+        class="capture-error">
+      </p>
+
+      <p class="capture-privacy">
+        Captures YouTube tab audio only.
+        No microphone access.
+      </p>
+
+    </section>
+
+
+    <!-- SUBTITLE PREVIEW -->
+
     <section class="preview-section">
 
       <h4>SUBTITLE PREVIEW</h4>
@@ -157,11 +212,13 @@
     </section>
 
 
+    <!-- FOOTER -->
+
     <footer>
 
       <span id="saveStatus"></span>
 
-      <p>LyricBridge v1.4.0</p>
+      <p>LyricBridge v1.5.0</p>
 
     </footer>
 

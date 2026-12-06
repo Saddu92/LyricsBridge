@@ -210,3 +210,111 @@ footer p {
   min-height: 15px;
   margin-bottom: 4px;
 }
+
+
+/* ==========================================
+   AUTOMATIC SYNCHRONIZATION
+========================================== */
+
+.sync-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.sync-heading {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.sync-description {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+  margin: 6px 0 12px;
+}
+
+.capture-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f1f5f9;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.capture-indicator {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.capture-indicator.active {
+  background: #16a34a;
+  animation: capturePulse 2s infinite;
+}
+
+@keyframes capturePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.3);
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px rgba(22, 163, 74, 0);
+  }
+}
+
+.capture-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 11px;
+  border: none;
+  border-radius: 8px;
+  background: #2563eb;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.capture-button:hover {
+  background: #1d4ed8;
+}
+
+.capture-button.stop {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.capture-button.stop:hover {
+  background: #fecaca;
+}
+
+.capture-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.capture-error {
+  font-size: 12px;
+  color: #dc2626;
+  overflow-wrap: anywhere;
+}
+
+.capture-error:empty {
+  display: none;
+}
+
+.capture-privacy {
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+  line-height: 1.5;
+  margin-top: 10px;
+}

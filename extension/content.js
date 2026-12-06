@@ -759,3 +759,50 @@ const monitoringInterval = setInterval(() => {
     );
   }
 }, 200);
+
+
+function forwardPlaybackState(event) {
+
+  if (
+    event.source !== window ||
+    event.origin !== window.location.origin
+  ) {
+    return;
+  }
+
+  const message = event.data;
+
+  if (
+    message?.source !== "LYRICBRIDGE_PLAYER" ||
+    message?.type !== "PLAYBACK_STATE"
+  ) {
+    return;
+  }
+
+  const state = message.payload;
+
+  if (!state || typeof state !== "object") {
+    return;
+  }
+
+  // Ensure extension context is still valid
+  if (!chrome.runtime?.id) {
+    return;
+  }
+
+  chrome.runtime.sendMessage({
+
+    type: "PLAYBACK_STATE",
+
+    payload: state
+
+  }).catch(() => {
+    // Extension may have been reloaded
+  });
+
+}
+
+window.addEventListener(
+  "message",
+  forwardPlaybackState
+);
