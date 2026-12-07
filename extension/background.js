@@ -1,51 +1,10 @@
-// console.log("LyricBridge background worker loaded");
-
-// async function searchLyrics(query) {
-//   const url =
-//     `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`;
-
-//   const response = await fetch(url);
-
-//   if (!response.ok) {
-//     throw new Error(`Lyrics API error: ${response.status}`);
-//   }
-
-//   return await response.json();
-// }
-
-// chrome.runtime.onMessage.addListener(
-//   (request, sender, sendResponse) => {
-
-//     if (request.type !== "SEARCH_LYRICS") {
-//       return;
-//     }
-
-//     searchLyrics(request.query)
-//       .then((results) => {
-//         sendResponse({
-//           success: true,
-//           results: results
-//         });
-//       })
-//       .catch((error) => {
-//         sendResponse({
-//           success: false,
-//           error: error.message
-//         });
-//       });
-
-//     return true;
-//   }
-// );
-
-
-
-console.log("[LyricBridge Background] Initialized");
-
 const BACKEND_URL = "http://127.0.0.1:5000";
 
 
-// 1. Search lyrics
+// ==========================================
+// 1. SEARCH LYRICS
+// ==========================================
+
 async function searchLyrics(query) {
 
   const url =
@@ -61,27 +20,37 @@ async function searchLyrics(query) {
     );
   }
 
-  return await response.json();
+  return {
+    success: true,
+    results: await response.json()
+  };
 }
 
 
-// 2. Translate lyrics
-async function translateLyrics(lyrics) {
+// ==========================================
+// 2. COMMON BACKEND API HELPER
+// ==========================================
+
+async function backendRequest(
+  path,
+  body,
+  timeout = 15000
+) {
 
   const response = await fetch(
-    `${BACKEND_URL}/api/translate`,
+    `${BACKEND_URL}${path}`,
     {
-      method: "POST",
+      method: body === undefined ? "GET" : "POST",
 
       headers: {
         "Content-Type": "application/json"
       },
 
-      body: JSON.stringify({
-        lyrics
-      }),
+      ...(body === undefined
+        ? {}
+        : { body: JSON.stringify(body) }),
 
-      signal: AbortSignal.timeout(120000)
+      signal: AbortSignal.timeout(timeout)
     }
   );
 
@@ -89,7 +58,7 @@ async function translateLyrics(lyrics) {
 
   if (!response.ok || !data.success) {
     throw new Error(
-      data.message || "Translation failed"
+      data.message || "Backend request failed"
     );
   }
 
@@ -97,7 +66,10 @@ async function translateLyrics(lyrics) {
 }
 
 
-// 3. Handle messages from content.js
+// ==========================================
+// 3. HANDLE CONTENT SCRIPT MESSAGES
+// ==========================================
+
 chrome.runtime.onMessage.addListener(
   (request, sender, sendResponse) => {
 
@@ -110,53 +82,82 @@ chrome.runtime.onMessage.addListener(
       return;
     }
 
+    let task;
 
-    // Lyrics retrieval
-    if (request.type === "SEARCH_LYRICS") {
+    switch (request.type) {
 
-      searchLyrics(request.query)
+      // Search LRCLIB
+      case "SEARCH_LYRICS":
 
-        .then(results => {
-          sendResponse({
-            success: true,
-            results
-          });
-        })
+        task = searchLyrics(request.query);
 
-        .catch(error => {
-          sendResponse({
-            success: false,
-            error: error.message
-          });
-        });
+        break;
 
-      return true;
+
+      // Translate lyrics
+      case "TRANSLATE_LYRICS":
+
+        task = backendRequest(
+          "/api/translate",
+          { lyrics: request.lyrics },
+          120000
+        );
+
+        break;
+
+
+      // Check Redis synchronization cache
+      case "CHECK_SYNC_CACHE":
+
+        task = backendRequest(
+          `/api/alignment/cache/${encodeURIComponent(
+            request.videoId
+          )}`
+        );
+
+        break;
+
+
+      // Start or join Gemini alignment job
+      case "START_ALIGNMENT":
+
+        task = backendRequest(
+          "/api/alignment/jobs",
+          request.input
+        );
+
+        break;
+
+
+      // Check background job status
+      case "GET_ALIGNMENT_STATUS":
+
+        task = backendRequest(
+          `/api/alignment/jobs/${encodeURIComponent(
+            request.jobId
+          )}`
+        );
+
+        break;
+
+
+      default:
+        return;
+
     }
 
+    task
+      .then(sendResponse)
+      .catch(error => {
 
-    // Lyrics translation
-    if (request.type === "TRANSLATE_LYRICS") {
-
-      translateLyrics(request.lyrics)
-
-        .then(result => {
-          sendResponse({
-            success: true,
-            provider: result.provider,
-            processingTime: result.processingTime,
-            lyrics: result.lyrics
-          });
-        })
-
-        .catch(error => {
-          sendResponse({
-            success: false,
-            error: error.message
-          });
+        sendResponse({
+          success: false,
+          error: error.message
         });
 
-      return true;
-    }
+      });
+
+    return true;
 
   }
 );

@@ -1,3 +1,4 @@
+
 import { geminiTranslate } from
   "../providers/gemini.provider.js";
 
@@ -10,18 +11,15 @@ import { translateWithOpenRouter } from
 import { transliterateLyrics } from
   "./transliteration.services.js";
 
-  import {
-
+import {
   generateCacheKey,
-
   getCachedTranslation,
-
   saveCachedTranslation
-
 } from "./cache.services.js";
 
+
 // ==========================================
-// 1. CHECK FALLBACK ELIGIBILITY
+// 1. FALLBACK ELIGIBILITY
 // ==========================================
 
 function isFallbackEligible(error) {
@@ -31,24 +29,16 @@ function isFallbackEligible(error) {
   );
 
   const fallbackStatuses = [
-    402, // Credits exhausted
-    408, // Request timeout
-    429, // Rate limit exceeded
-    500, // Internal server error
-    502, // Bad gateway
-    503, // Service unavailable
-    504  // Gateway timeout
+    402, 408, 429, 500, 502, 503, 504
   ];
 
   return (
     fallbackStatuses.includes(status) ||
-
     error.name === "TimeoutError" ||
-
     error.name === "AbortError" ||
-
     error.message === "Incomplete translation received"
   );
+
 }
 
 
@@ -70,11 +60,8 @@ function validateTranslation(input, output) {
   );
 
   const valid =
-
     output.length === input.length &&
-
     translationMap.size === input.length &&
-
     input.every(line =>
       typeof translationMap.get(line.id) === "string" &&
       translationMap.get(line.id).trim() !== ""
@@ -85,6 +72,7 @@ function validateTranslation(input, output) {
   }
 
   return translationMap;
+
 }
 
 
@@ -95,30 +83,21 @@ function validateTranslation(input, output) {
 const providers = {
 
   gemini: {
-
     name: "Gemini AI",
-
     translate: (input) =>
       geminiTranslate(input)
-
   },
 
   openrouter: {
-
     name: "OpenRouter - NVIDIA Nemotron",
-
     translate: (input, metadata) =>
       translateWithOpenRouter(input, metadata)
-
   },
 
   google: {
-
     name: "Google Cloud Translation",
-
     translate: (input) =>
       googleTranslate(input)
-
   }
 
 };
@@ -131,19 +110,11 @@ const providers = {
 function getProviderChain(mode) {
 
   if (mode === "auto") {
-
-    return [
-      "gemini",
-      "openrouter",
-      "google"
-    ];
-
+    return ["gemini", "openrouter", "google"];
   }
 
   if (Object.hasOwn(providers, mode)) {
-
     return [mode];
-
   }
 
   throw new Error(
@@ -157,7 +128,7 @@ function getProviderChain(mode) {
 // 5. MAIN TRANSLATION FUNCTION
 // ==========================================
 
- async function executeTranslation (
+async function executeTranslation(
   lyrics,
   metadata = {}
 ) {
@@ -182,23 +153,8 @@ function getProviderChain(mode) {
 
   let translationStatus = "unavailable";
 
-  const failedProviders = [];
 
-
-  console.log("\n================================");
-  console.log("[LyricBridge] Translation started");
-  console.log("[LyricBridge] Mode:", mode);
-  console.log("[LyricBridge] Total lines:", input.length);
-  console.log(
-    "[LyricBridge] Provider chain:",
-    providerChain.join(" -> ")
-  );
-  console.log("================================");
-
-
-  // ==========================================
-  // 6. EXECUTE PROVIDER CHAIN
-  // ==========================================
+  // Execute provider chain
 
   if (input.length > 0) {
 
@@ -210,62 +166,18 @@ function getProviderChain(mode) {
 
       try {
 
-        console.log(
-          `\n[Translation] Trying ${currentProvider.name}`
-        );
-
-        if (providerKey === "gemini") {
-
-          console.log(
-            "[Gemini] Model:",
-            process.env.GEMINI_MODEL
-          );
-
-        }
-
-        if (providerKey === "openrouter") {
-
-          console.log(
-            "[OpenRouter] Model:",
-            process.env.OPENROUTER_MODEL
-          );
-
-        }
-
-
-        // Request translation
-
         const output =
           await currentProvider.translate(
             input,
             metadata
           );
 
-
-        // Validate before accepting
-
         translationMap =
           validateTranslation(input, output);
-
-
-        // Successful provider
 
         provider = providerKey;
 
         translationStatus = "success";
-
-        console.log(
-          `[${currentProvider.name}] Translation successful`
-        );
-
-        console.log(
-          `[${currentProvider.name}] Processing time:`,
-          Date.now() - providerStartTime,
-          "ms"
-        );
-
-
-        // Stop trying other providers
 
         break;
 
@@ -275,42 +187,18 @@ function getProviderChain(mode) {
           error.status ||
           error.statusCode ||
           error.code ||
+          error.name ||
           "Unknown";
 
-        failedProviders.push({
-
-          provider: providerKey,
-
-          status,
-
-          reason: error.message
-
-        });
-
-        console.error(
-          `[${currentProvider.name}] Translation failed`
+        console.warn(
+          `[Translation] FAILED | ${providerKey} | ${status} | ${Date.now() - providerStartTime}ms`
         );
 
-        console.error(
-          "[Translation] Error status:",
-          status
-        );
-
-        console.error(
-          "[Translation] Reason:",
-          error.message
-        );
-
-
-        // Independent testing mode:
-        // Do not hide provider errors
+        // Preserve independent provider testing
 
         if (mode !== "auto") {
-
           throw error;
-
         }
-
 
         // Stop on non-recoverable errors
 
@@ -324,11 +212,8 @@ function getProviderChain(mode) {
 
         }
 
-
-        // Move to the next provider
-
         console.warn(
-          "[Fallback] Trying next available provider"
+          "[Translation] Checking next provider"
         );
 
       }
@@ -338,144 +223,58 @@ function getProviderChain(mode) {
   }
 
 
-  // ==========================================
-  // 7. HANDLE ALL PROVIDERS FAILING
-  // ==========================================
+  // Handle unavailable translation
 
   if (provider === "none") {
 
     console.warn(
-      "[Translation] No translation provider succeeded"
-    );
-
-    console.warn(
-      "[Translation] Continuing with local transliteration"
+      "[Translation] UNAVAILABLE | Using local transliteration"
     );
 
   }
 
 
-  // ==========================================
-  // 8. PRESERVE ORIGINAL TIMESTAMPS
-  // ==========================================
+  // Preserve original timestamps
 
   const translatedLyrics = lyrics.map(
     (line, index) => ({
-
       ...line,
-
       translation:
         translationMap.get(index) || ""
-
     })
   );
 
 
-  // ==========================================
-  // 9. LOCAL TRANSLITERATION
-  // ==========================================
+  // Local transliteration
 
   const finalLyrics =
     transliterateLyrics(translatedLyrics);
 
-  console.log(
-    "[Translation] Transliteration completed"
-  );
 
-
-  // ==========================================
-  // 10. FINAL TRANSLATION REPORT
-  // ==========================================
-
-  console.log("\n================================");
+  // Final processing summary
 
   console.log(
-    "[Translation] FINAL PROVIDER:",
-    provider.toUpperCase()
+    `[Translation] COMPLETE | Status: ${translationStatus} | Provider: ${provider} | Lines: ${translationMap.size} | Total: ${Date.now() - startTime}ms`
   );
-
-  console.log(
-    "[Translation] Status:",
-    translationStatus
-  );
-
-  console.log(
-    "[Translation] Total processing time:",
-    Date.now() - startTime,
-    "ms"
-  );
-
-  console.log(
-    "[Translation] Total translated lines:",
-    translationMap.size
-  );
-
-  console.log(
-    "[Translation] Failed providers:",
-    failedProviders.length
-  );
-
-  console.log("================================");
-
-
-  // Show failed providers
-
-  if (failedProviders.length > 0) {
-
-    console.table(failedProviders);
-
-  }
-
-
-  // ==========================================
-  // 11. DEBUG TRANSLATION QUALITY
-  // ==========================================
-
-  if (process.env.DEBUG_TRANSLATION === "true") {
-
-    console.table(
-
-      finalLyrics
-        .filter(line => line.text.trim())
-        .slice(0, 10)
-        .map(line => ({
-
-          Time: line.start,
-
-          Original: line.text,
-
-          Romanized: line.transliteration,
-
-          English: line.translation
-
-        }))
-
-    );
-
-  }
-
-
-  // ==========================================
-  // 12. RETURN FINAL RESULT
-  // ==========================================
 
   return {
-
     provider,
-
     translationStatus,
-
     lyrics: finalLyrics
-
   };
 
 }
+
+
+// ==========================================
+// 6. ACTIVE REQUEST DEDUPLICATION
+// ==========================================
 
 const activeRequests = new Map();
 
 
 // ==========================================
-// VALIDATE CACHED TRANSLATION
+// 7. VALIDATE CACHED TRANSLATION
 // ==========================================
 
 function isValidCache(cached, lyrics) {
@@ -497,14 +296,11 @@ function isValidCache(cached, lyrics) {
         cached.translations[index];
 
       return (
-
         typeof translation === "string" &&
-
         (
           line.text.trim() === "" ||
           translation.trim() !== ""
         )
-
       );
 
     })
@@ -515,22 +311,16 @@ function isValidCache(cached, lyrics) {
 
 
 // ==========================================
-// RESTORE TRANSLATION WITH CURRENT TIMESTAMPS
+// 8. RESTORE CACHED TRANSLATION
 // ==========================================
 
-function restoreTranslation(
-  lyrics,
-  cached
-) {
+function restoreTranslation(lyrics, cached) {
 
   const translatedLyrics = lyrics.map(
     (line, index) => ({
-
       ...line,
-
       translation:
         cached.translations[index] || ""
-
     })
   );
 
@@ -552,7 +342,7 @@ function restoreTranslation(
 
 
 // ==========================================
-// CACHE-AWARE TRANSLATION SERVICE
+// 9. CACHE-AWARE TRANSLATION SERVICE
 // ==========================================
 
 export async function translateLyrics(
@@ -564,13 +354,9 @@ export async function translateLyrics(
     process.env.TRANSLATION_PROVIDER || "auto";
 
 
-  // Bypass caching for independent provider tests
+  // Bypass cache for independent provider tests
 
   if (mode !== "auto") {
-
-    console.log(
-      "[Cache] Bypassed for testing mode"
-    );
 
     return executeTranslation(
       lyrics,
@@ -580,21 +366,15 @@ export async function translateLyrics(
   }
 
 
-  // Generate unique cache key
-
   const key = generateCacheKey(
     lyrics,
     metadata
   );
 
 
-  // Check for an existing active request
+  // Join an existing request
 
   if (activeRequests.has(key)) {
-
-    console.log(
-      "[Deduplication] Joining active request"
-    );
 
     const result =
       await activeRequests.get(key);
@@ -608,12 +388,9 @@ export async function translateLyrics(
       lyrics: transliterateLyrics(
 
         lyrics.map((line, index) => ({
-
           ...line,
-
           translation:
             result.lyrics[index].translation
-
         }))
 
       )
@@ -627,31 +404,22 @@ export async function translateLyrics(
 
   const request = (async () => {
 
-    // Check Redis cache
-
     const cached =
       await getCachedTranslation(key);
 
-
     if (isValidCache(cached, lyrics)) {
 
-      console.log(
-        "[Translation] Using cached translation"
-      );
-
-      return restoreTranslation(
+      const result = restoreTranslation(
         lyrics,
         cached
       );
+
+      return result;
 
     }
 
 
     // Cache miss: execute AI provider chain
-
-    console.log(
-      "[Translation] New translation required"
-    );
 
     const result =
       await executeTranslation(
@@ -674,28 +442,20 @@ export async function translateLyrics(
     }
 
     return {
-
       ...result,
-
       cached: false
-
     };
 
   })();
 
 
-  // Register shared Promise
-
   activeRequests.set(key, request);
-
 
   try {
 
     return await request;
 
   } finally {
-
-    // Always remove completed or failed requests
 
     activeRequests.delete(key);
 

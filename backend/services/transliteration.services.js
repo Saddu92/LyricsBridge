@@ -1,4 +1,4 @@
-import Sanscript from "@indic-transliteration/sanscript";
+import Sanscript from "../vendor/sanscript/sanscript.cjs";
 
 
 // ========================================
@@ -232,25 +232,13 @@ export function transliterateText(text = "") {
     /[\u0900-\u097F\u0B80-\u0D7F]/g
   );
 
-  if (remainingCharacters?.length) {
+if (remainingCharacters?.length) {
 
-    console.warn(
-      "[Transliteration] Unconverted characters:",
-      [...new Set(remainingCharacters)]
-    );
+  console.warn(
+    `[Transliteration] WARNING | ${remainingCharacters.length} unconverted characters`
+  );
 
-    console.warn(
-      "[Transliteration] Original:",
-      text
-    );
-
-    console.warn(
-      "[Transliteration] Result:",
-      result
-    );
-
-  }
-
+}
   return result;
 
 }
@@ -262,8 +250,6 @@ export function transliterateText(text = "") {
 
 export function transliterateLyrics(lyrics) {
 
-  const startTime = Date.now();
-
   const result = lyrics.map(line => ({
 
     ...line,
@@ -273,17 +259,6 @@ export function transliterateLyrics(lyrics) {
     )
 
   }));
-
-  console.log(
-    "[Transliteration] Lines processed:",
-    result.length
-  );
-
-  console.log(
-    "[Transliteration] Processing time:",
-    Date.now() - startTime,
-    "ms"
-  );
 
   return result;
 
