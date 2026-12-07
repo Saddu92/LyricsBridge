@@ -67,9 +67,11 @@ ${JSON.stringify(lines)}
     response.promptFeedback?.blockReason ||
     (finishReason && finishReason !== "STOP")
   ) {
-    throw new Error(
+    const error = new Error(
       "Gemini did not complete translation"
     );
+    error.code = "AI_RESPONSE_INVALID";
+    throw error;
   }
 
   const result = JSON.parse(response.text);

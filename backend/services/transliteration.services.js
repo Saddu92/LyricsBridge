@@ -163,7 +163,7 @@ function simplifyRomanization(text) {
 // TRANSLITERATE SINGLE SCRIPT SEGMENT
 // ========================================
 
-function transliterateSegment(text, script) {
+function transliterateSegment(text, script, onFailure) {
 
   try {
 
@@ -182,6 +182,8 @@ function transliterateSegment(text, script) {
 
   } catch (error) {
 
+    onFailure();
+
     console.error(
       `[Transliteration] ${script} error:`,
       error.message
@@ -198,7 +200,10 @@ function transliterateSegment(text, script) {
 // TRANSLITERATE A COMPLETE LINE
 // ========================================
 
-export function transliterateText(text = "") {
+export function transliterateText(
+  text = "",
+  onFailure = () => {}
+) {
 
   if (!text.trim()) return text;
 
@@ -220,7 +225,8 @@ export function transliterateText(text = "") {
       segmentPattern,
       segment => transliterateSegment(
         segment,
-        script
+        script,
+        onFailure
       )
     );
 
@@ -233,6 +239,8 @@ export function transliterateText(text = "") {
   );
 
 if (remainingCharacters?.length) {
+
+  onFailure();
 
   console.warn(
     `[Transliteration] WARNING | ${remainingCharacters.length} unconverted characters`
@@ -248,17 +256,39 @@ if (remainingCharacters?.length) {
 // TRANSLITERATE ALL LYRICS
 // ========================================
 
-export function transliterateLyrics(lyrics) {
+export function transliterateLyrics(
+  lyrics,
+  metadata = {}
+) {
+
+  const startTime = Date.now();
+
+  let failureCount = 0;
 
   const result = lyrics.map(line => ({
 
     ...line,
 
     transliteration: transliterateText(
-      line.text
+      line.text,
+      () => {
+        failureCount++;
+      }
     )
 
   }));
+
+  const videoId = metadata.videoId || "unknown";
+
+  if (failureCount) {
+    console.error(
+      `[Transliteration] FAILED | ${videoId} | Lines: ${lyrics.length} | Issues: ${failureCount} | Total: ${Date.now() - startTime}ms`
+    );
+  } else {
+    console.log(
+      `[Transliteration] DONE | ${videoId} | Lines: ${lyrics.length} | Total: ${Date.now() - startTime}ms`
+    );
+  }
 
   return result;
 

@@ -12,7 +12,14 @@ import { transliterateLyrics } from
   "./transliteration.services.js";
 
 import {
+  classifyApiError,
+  logApiError
+} from "../utils/api-error.js";
+
+import {
   generateCacheKey,
+  generateLegacyCacheKey,
+  getCachedTranslationInvalidReason,
   getCachedTranslation,
   saveCachedTranslation
 } from "./cache.services.js";
@@ -24,20 +31,22 @@ import {
 
 function isFallbackEligible(error) {
 
-  const status = Number(
-    error.status || error.statusCode || error.code
-  );
+  const { code } = classifyApiError(error);
 
-  const fallbackStatuses = [
-    402, 408, 429, 500, 502, 503, 504
-  ];
-
-  return (
-    fallbackStatuses.includes(status) ||
-    error.name === "TimeoutError" ||
-    error.name === "AbortError" ||
-    error.message === "Incomplete translation received"
-  );
+  return [
+    "BILLING_LIMIT",
+    "QUOTA_EXHAUSTED",
+    "RATE_LIMITED",
+    "INVALID_API_KEY",
+    "ACCESS_DENIED",
+    "MODEL_NOT_FOUND",
+    "TIMEOUT",
+    "NETWORK_ERROR",
+    "PROVIDER_UNAVAILABLE",
+    "INVALID_JSON",
+    "AI_RESPONSE_INVALID",
+    "MISSING_API_KEY"
+  ].includes(code);
 
 }
 
@@ -48,8 +57,17 @@ function isFallbackEligible(error) {
 
 function validateTranslation(input, output) {
 
-  if (!Array.isArray(output)) {
-    throw new Error("Incomplete translation received");
+  if (
+    !Array.isArray(output) ||
+    output.some(line =>
+      !line ||
+      !Number.isInteger(line.id) ||
+      typeof line.translation !== "string"
+    )
+  ) {
+    const error = new Error("Incomplete translation received");
+    error.code = "AI_RESPONSE_INVALID";
+    throw error;
   }
 
   const translationMap = new Map(
@@ -68,7 +86,9 @@ function validateTranslation(input, output) {
     );
 
   if (!valid) {
-    throw new Error("Incomplete translation received");
+    const error = new Error("Incomplete translation received");
+    error.code = "AI_RESPONSE_INVALID";
+    throw error;
   }
 
   return translationMap;
@@ -100,6 +120,12 @@ const providers = {
       googleTranslate(input)
   }
 
+};
+
+const providerLabels = {
+  gemini: "Gemini",
+  openrouter: "OpenRouter/Nemotron",
+  google: "Google Translate"
 };
 
 
@@ -153,16 +179,28 @@ async function executeTranslation(
 
   let translationStatus = "unavailable";
 
+  const providerAttempts = [];
+
 
   // Execute provider chain
 
   if (input.length > 0) {
 
-    for (const providerKey of providerChain) {
+    for (
+      let providerIndex = 0;
+      providerIndex < providerChain.length;
+      providerIndex++
+    ) {
+
+      const providerKey = providerChain[providerIndex];
 
       const currentProvider = providers[providerKey];
 
       const providerStartTime = Date.now();
+
+      console.log(
+        `[Translation Provider] START | ${providerLabels[providerKey]}`
+      );
 
       try {
 
@@ -179,20 +217,41 @@ async function executeTranslation(
 
         translationStatus = "success";
 
+        providerAttempts.push({
+          provider: providerLabels[providerKey],
+          outcome: "success",
+          code: null,
+          httpStatus: null,
+          durationMs: Date.now() - providerStartTime
+        });
+
+        console.log(
+          `[Translation Provider] SUCCESS | ${providerLabels[providerKey]}` +
+          ` | Lines: ${translationMap.size}` +
+          ` | Total: ${Date.now() - providerStartTime}ms`
+        );
+
         break;
 
       } catch (error) {
 
-        const status =
-          error.status ||
-          error.statusCode ||
-          error.code ||
-          error.name ||
-          "Unknown";
-
-        console.warn(
-          `[Translation] FAILED | ${providerKey} | ${status} | ${Date.now() - providerStartTime}ms`
+        const diagnostic = logApiError(
+          "Translation Provider",
+          providerLabels[providerKey],
+          error
         );
+
+        providerAttempts.push({
+          provider: providerLabels[providerKey],
+          outcome: "failed",
+          code: diagnostic.code,
+          httpStatus: diagnostic.status,
+          durationMs: Date.now() - providerStartTime
+        });
+
+        if (error instanceof Error) {
+          error.providerAttempts = providerAttempts;
+        }
 
         // Preserve independent provider testing
 
@@ -205,16 +264,23 @@ async function executeTranslation(
         if (!isFallbackEligible(error)) {
 
           console.error(
-            "[Translation] Fallback not permitted"
+            `[Translation] STOP | ${providerLabels[providerKey]} | Code: ${diagnostic.code}`
           );
 
           throw error;
 
         }
 
-        console.warn(
-          "[Translation] Checking next provider"
-        );
+        const nextProvider =
+          providerChain[providerIndex + 1];
+
+        if (nextProvider) {
+          console.warn(
+            `[Translation] FALLBACK | ${providerLabels[providerKey]} -> ${providerLabels[nextProvider]}` +
+            ` | Code: ${diagnostic.code}` +
+            ` | Failed after: ${Date.now() - providerStartTime}ms`
+          );
+        }
 
       }
 
@@ -248,7 +314,7 @@ async function executeTranslation(
   // Local transliteration
 
   const finalLyrics =
-    transliterateLyrics(translatedLyrics);
+    transliterateLyrics(translatedLyrics, metadata);
 
 
   // Final processing summary
@@ -260,6 +326,7 @@ async function executeTranslation(
   return {
     provider,
     translationStatus,
+    providerAttempts,
     lyrics: finalLyrics
   };
 
@@ -277,44 +344,15 @@ const activeRequests = new Map();
 // 7. VALIDATE CACHED TRANSLATION
 // ==========================================
 
-function isValidCache(cached, lyrics) {
-
-  return (
-
-    cached &&
-
-    ["gemini", "openrouter", "google"]
-      .includes(cached.provider) &&
-
-    Array.isArray(cached.translations) &&
-
-    cached.translations.length === lyrics.length &&
-
-    lyrics.every((line, index) => {
-
-      const translation =
-        cached.translations[index];
-
-      return (
-        typeof translation === "string" &&
-        (
-          line.text.trim() === "" ||
-          translation.trim() !== ""
-        )
-      );
-
-    })
-
-  );
-
-}
-
-
 // ==========================================
 // 8. RESTORE CACHED TRANSLATION
 // ==========================================
 
-function restoreTranslation(lyrics, cached) {
+function restoreTranslation(
+  lyrics,
+  cached,
+  metadata = {}
+) {
 
   const translatedLyrics = lyrics.map(
     (line, index) => ({
@@ -333,9 +371,67 @@ function restoreTranslation(lyrics, cached) {
     cached: true,
 
     lyrics: transliterateLyrics(
-      translatedLyrics
+      translatedLyrics,
+      metadata
     )
 
+  };
+
+}
+
+
+async function readValidCachedTranslation(
+  key,
+  lyrics,
+  cacheClient
+) {
+
+  const {
+    value: cached,
+    readFailed
+  } = await getCachedTranslation(key, cacheClient);
+
+  const keyLabel = key.slice(-12);
+
+  if (readFailed) {
+    return {
+      cached: null,
+      readFailed: true
+    };
+  }
+
+  if (!cached) {
+    console.info(
+      `[Translation Cache] MISS | Key: ${keyLabel}`
+    );
+
+    return {
+      cached: null,
+      readFailed: false
+    };
+  }
+
+  const invalidReason =
+    getCachedTranslationInvalidReason(cached, lyrics);
+
+  if (invalidReason) {
+    console.warn(
+      `[Translation Cache] INVALID | Key: ${keyLabel} | Reason: ${invalidReason}`
+    );
+
+    return {
+      cached: null,
+      readFailed: false
+    };
+  }
+
+  console.log(
+    `[Translation Cache] HIT | Key: ${keyLabel} | Provider: ${cached.provider}`
+  );
+
+  return {
+    cached,
+    readFailed: false
   };
 
 }
@@ -347,16 +443,23 @@ function restoreTranslation(lyrics, cached) {
 
 export async function translateLyrics(
   lyrics,
-  metadata = {}
+  metadata = {},
+  { cacheClient } = {}
 ) {
 
   const mode =
     process.env.TRANSLATION_PROVIDER || "auto";
 
 
-  // Bypass cache for independent provider tests
+  // Use BYPASS_TRANSLATION_CACHE=true for explicit provider tests.
+  // Provider selection alone must not disable production caching.
 
-  if (mode !== "auto") {
+  if (
+    process.env.BYPASS_TRANSLATION_CACHE === "true"
+  ) {
+    console.warn(
+      `[Translation Cache] BYPASSED | Provider mode: ${mode}`
+    );
 
     return executeTranslation(
       lyrics,
@@ -367,6 +470,11 @@ export async function translateLyrics(
 
 
   const key = generateCacheKey(
+    lyrics,
+    metadata
+  );
+
+  const legacyKey = generateLegacyCacheKey(
     lyrics,
     metadata
   );
@@ -391,7 +499,8 @@ export async function translateLyrics(
           ...line,
           translation:
             result.lyrics[index].translation
-        }))
+        })),
+        metadata
 
       )
 
@@ -404,15 +513,47 @@ export async function translateLyrics(
 
   const request = (async () => {
 
-    const cached =
-      await getCachedTranslation(key);
+    const primaryLookup =
+      await readValidCachedTranslation(
+        key,
+        lyrics,
+        cacheClient
+      );
 
-    if (isValidCache(cached, lyrics)) {
+    let cached = primaryLookup.cached;
+
+    let legacyCacheHit = false;
+
+    if (
+      !cached &&
+      !primaryLookup.readFailed &&
+      legacyKey !== key
+    ) {
+      const legacyLookup =
+        await readValidCachedTranslation(
+          legacyKey,
+          lyrics,
+          cacheClient
+        );
+      cached = legacyLookup.cached;
+      legacyCacheHit = Boolean(cached);
+    }
+
+    if (cached) {
 
       const result = restoreTranslation(
         lyrics,
-        cached
+        cached,
+        metadata
       );
+
+      if (legacyCacheHit) {
+        void saveCachedTranslation(
+          key,
+          result,
+          cacheClient
+        );
+      }
 
       return result;
 
@@ -436,7 +577,8 @@ export async function translateLyrics(
 
       await saveCachedTranslation(
         key,
-        result
+        result,
+        cacheClient
       );
 
     }

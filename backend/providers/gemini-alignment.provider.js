@@ -1,5 +1,9 @@
 
 import { GoogleGenAI } from "@google/genai";
+import {
+  classifyApiError,
+  logApiError
+} from "../utils/api-error.js";
 
 import { CircuitBreaker } from
   "../services/circuit-breaker.service.js";
@@ -14,88 +18,26 @@ import {
 // ERROR CLASSIFICATION
 // ==========================================
 
-function getErrorStatus(error) {
-
-  return Number(
-    error.status ||
-    error.statusCode ||
-    error.code
-  );
-
-}
-
-
 function isQuotaOrBillingError(error) {
-
-  const status = getErrorStatus(error);
-
-  const message = String(
-    error.message || ""
-  ).toLowerCase();
-
-  return (
-
-    [402, 429].includes(status) ||
-
-    /quota|resource_exhausted|rate.limit|credit|billing/
-      .test(message)
-
-  );
-
+  const { code } = classifyApiError(error);
+  return ["QUOTA_EXHAUSTED", "BILLING_LIMIT"].includes(code);
 }
 
 
 function isTemporaryFailure(error) {
-
-  const status = getErrorStatus(error);
-
-  const message = String(
-    error.message || ""
-  ).toLowerCase();
-
-  return (
-
-    [408, 500, 502, 503, 504].includes(status) ||
-
-    error.name === "AbortError" ||
-
-    error.name === "TimeoutError" ||
-
-    message.includes("aborted") ||
-
-    message.includes("timeout") ||
-
-    message.includes("timed out") ||
-
-    message.includes("fetch failed") ||
-
-    message.includes("econnreset")
-
-  );
-
+  const { code } = classifyApiError(error);
+  return [
+    "RATE_LIMITED",
+    "TIMEOUT",
+    "NETWORK_ERROR",
+    "PROVIDER_UNAVAILABLE"
+  ].includes(code);
 }
 
 
 function isAuthenticationFailure(error) {
-
-  const status = getErrorStatus(error);
-
-  const message = String(
-    error.message || ""
-  ).toLowerCase();
-
-  return (
-
-    status === 401 ||
-
-    message.includes("api_key_invalid") ||
-
-    message.includes("api key not valid") ||
-
-    message.includes("unauthenticated")
-
-  );
-
+  const { code } = classifyApiError(error);
+  return ["INVALID_API_KEY", "ACCESS_DENIED"].includes(code);
 }
 
 
@@ -177,6 +119,33 @@ function shouldUseFallback(error) {
 
 }
 
+export function parseGeminiAlignmentResponse(
+  responseText,
+  referenceLyrics,
+  duration
+) {
+  try {
+    if (
+      typeof responseText !== "string" ||
+      !responseText.trim()
+    ) {
+      throw new Error("Empty Gemini response");
+    }
+
+    return validateAlignmentResponse(
+      JSON.parse(responseText),
+      referenceLyrics,
+      duration
+    );
+  } catch {
+    const error = new Error(
+      "Gemini returned invalid alignment data"
+    );
+    error.code = "ALIGNMENT_VALIDATION_FAILED";
+    throw error;
+  }
+}
+
 
 // ==========================================
 // EXECUTE SINGLE GEMINI REQUEST
@@ -248,7 +217,12 @@ Rules:
 
 
   const startTime = Date.now();
-
+console.log(
+    `[Alignment] REQUEST | ${source}` +
+    ` | Model: ${model}` +
+    ` | Video: ${videoId}` +
+    ` | Lines: ${lyrics.length}`
+);
 
   const response = await ai.models.generateContent({
 
@@ -293,19 +267,22 @@ Rules:
   // RESPONSE VALIDATION
   // ==========================================
 
-  if (!response.text) {
-    throw new Error("Empty Gemini response");
+  let validated;
+
+  try {
+    validated = parseGeminiAlignmentResponse(
+      response.text,
+      referenceLyrics,
+      duration
+    );
+  } catch (error) {
+    logApiError(
+      "Alignment",
+      `Gemini ${source} response`,
+      error
+    );
+    throw error;
   }
-
-
-  const parsed = JSON.parse(response.text);
-
-
-  const validated = validateAlignmentResponse(
-    parsed,
-    referenceLyrics,
-    duration
-  );
 
 
   const processingTime = Date.now() - startTime;
@@ -380,8 +357,6 @@ export async function alignWithGemini(input) {
   // TRY PRIMARY
   // ==========================================
 
-  const primaryStartTime = Date.now();
-
   try {
 
     return await primaryBreaker.execute(
@@ -397,9 +372,11 @@ export async function alignWithGemini(input) {
 
   } catch (error) {
 
-    console.warn(
-      `[Alignment] FAILED | PRIMARY | ${error.code || error.status || error.name} | ${Date.now() - primaryStartTime}ms`
-    );
+   logApiError(
+    "Alignment",
+    "Gemini PRIMARY",
+    error
+);
 
     if (
 
@@ -443,8 +420,15 @@ export async function alignWithGemini(input) {
 
   } catch (error) {
 
-    console.warn(
-      `[Alignment] FAILED | FALLBACK | ${error.code || error.status || error.name} | ${Date.now() - fallbackStartTime}ms`
+    const diagnostic = logApiError(
+      "Alignment",
+      "Gemini FALLBACK",
+      error
+    );
+
+    console.error(
+      `[Alignment] FALLBACK FAILED | Code: ${diagnostic.code}` +
+      ` | Total: ${Date.now() - fallbackStartTime}ms`
     );
 
     throw error;

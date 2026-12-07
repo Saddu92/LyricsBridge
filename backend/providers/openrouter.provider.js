@@ -290,9 +290,11 @@ if (!response.ok || data.error) {
     !content.trim()
   ) {
 
-    throw new Error(
+    const error = new Error(
       "Incomplete translation received"
     );
+    error.code = "AI_RESPONSE_INVALID";
+    throw error;
 
   }
 
@@ -325,10 +327,11 @@ if (!response.ok || data.error) {
 
   if (!validateResponse(translations, lines)) {
 
-    throw new Error(
+    const error = new Error(
       "Incomplete translation received"
     );
-
+    error.code = "AI_RESPONSE_INVALID";
+    throw error;
   }
 
 

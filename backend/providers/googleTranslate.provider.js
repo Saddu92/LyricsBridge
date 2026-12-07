@@ -39,11 +39,25 @@ export async function googleTranslate(lines) {
     });
 
     if (!response.ok) {
+      let providerCode = "";
+
+      try {
+        const data = await response.json();
+        providerCode = [
+          data.error?.status,
+          ...(data.error?.errors || [])
+            .map(item => item.reason)
+        ].filter(Boolean).join(" ");
+      } catch {
+        // HTTP status remains sufficient when the error body is not JSON.
+      }
+
       const error = new Error(
-        `Google Translate failed: ${response.status}`
+        `Google Translate returned HTTP ${response.status}`
       );
 
       error.status = response.status;
+      error.providerCode = providerCode;
 
       throw error;
     }
@@ -56,9 +70,11 @@ export async function googleTranslate(lines) {
       !Array.isArray(translations) ||
       translations.length !== batch.length
     ) {
-      throw new Error(
+      const error = new Error(
         "Incomplete Google translation"
       );
+      error.code = "AI_RESPONSE_INVALID";
+      throw error;
     }
 
     const translatedBatch = batch.map(

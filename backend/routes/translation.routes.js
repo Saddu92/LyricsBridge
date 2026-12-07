@@ -73,13 +73,29 @@ import express from "express";
 import { translateLyrics } from
   "../services/translation.services.js";
 
+import { logApiError } from
+  "../utils/api-error.js";
+
 const router = express.Router();
 
 router.post("/", async (req, res) => {
 
   try {
 
-    const { lyrics } = req.body;
+    const { lyrics, videoId } = req.body;
+
+    if (
+      videoId !== undefined &&
+      (
+        typeof videoId !== "string" ||
+        !/^[a-zA-Z0-9_-]{11}$/.test(videoId)
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid video ID"
+      });
+    }
 
     if (
       !Array.isArray(lyrics) ||
@@ -111,12 +127,19 @@ router.post("/", async (req, res) => {
 
     const startTime = Date.now();
 
-    const result = await translateLyrics(lyrics);
+    const result = await translateLyrics(
+      lyrics,
+      videoId ? { videoId } : {}
+    );
 
     return res.json({
       success: true,
 
       provider: result.provider,
+
+      providerAttempts: result.providerAttempts || [],
+
+      cached: result.cached === true,
 
       processingTime: Date.now() - startTime,
 
@@ -125,15 +148,22 @@ router.post("/", async (req, res) => {
 
   } catch (error) {
 
-    console.error(
-      "[Translation Error]",
-      error.message
+    const diagnostic = logApiError(
+      "Translation API",
+      "Provider chain",
+      error
     );
 
     return res.status(503).json({
       success: false,
 
-      message: "Translation unavailable",
+      errorCode: diagnostic.code,
+
+      message: diagnostic.reason,
+
+      providerAttempts: Array.isArray(error?.providerAttempts)
+        ? error.providerAttempts
+        : [],
 
       fallback: "original"
     });

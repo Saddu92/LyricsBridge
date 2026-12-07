@@ -11,6 +11,8 @@ let statusMessage = "";
 let lyricsRequested = false;
 let translationStatus = "idle";
 let translationProvider = null;
+let translationRequestId = 0;
+let translationRequestKey = null;
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -163,6 +165,10 @@ function resetSongState(videoId) {
   translationStatus = "idle";
 
   translationProvider = null;
+
+  translationRequestId++;
+
+  translationRequestKey = null;
 
   statusMessage = videoId
     ? "Detecting song..."
@@ -381,6 +387,10 @@ async function loadLyrics(info) {
 
       ) {
 
+        console.log(
+          `[Alignment] CACHE HIT | ${info.videoId} | Lines: ${cached.result.lyrics.length}`
+        );
+
         lyrics = cached.result.lyrics;
 
         statusMessage = "";
@@ -407,86 +417,94 @@ async function loadLyrics(info) {
     // ======================================
     // STEP B: SEARCH LRCLIB
     // ======================================
+statusMessage = "Searching for lyrics...";
 
-    statusMessage = "Searching for lyrics...";
+let bestTrack = null;
+let bestRank = null;
 
-    let bestTrack = null;
+const queries = generateSearchQueries(info.title);
 
-    let plainTrack = null;
+for (const query of queries) {
 
-    const queries = generateSearchQueries(
-      info.title
-    );
+    if (!current()) return;
 
-    for (const query of queries) {
+    const response = await chrome.runtime.sendMessage({
+        type: "SEARCH_LYRICS",
+        query
+    });
 
-      if (!current()) return;
+    if (!current()) return;
 
-      const response =
-        await chrome.runtime.sendMessage({
-
-          type: "SEARCH_LYRICS",
-
-          query
-
-        });
-
-      if (!current()) return;
-
-      if (
-
+    if (
         !response?.success ||
-
         !Array.isArray(response.results)
-
-      ) {
-
+    ) {
         continue;
-
-      }
-
-      const track = selectIntelligentTrack(
-
-        response.results,
-
-        query,
-
-        info.duration,
-
-        info.title
-
-      );
-      if (!track) continue;
-
-
-      // Prefer synced lyrics
-
-      if (track.syncedLyrics?.trim()) {
-
-        bestTrack = track;
-
-        break;
-
-      }
-
-
-      // Keep plain lyrics as fallback
-
-      if (
-
-        track.plainLyrics?.trim() &&
-
-        !plainTrack
-
-      ) {
-
-        plainTrack = track;
-
-      }
-
     }
 
-    const track = bestTrack || plainTrack;
+    const candidate = selectIntelligentTrack(
+        response.results,
+        query,
+        info.duration,
+        info.title
+    );
+
+    if (!candidate) continue;
+
+    const alignmentRequired = needsAlignment(
+        candidate,
+        info.duration
+    );
+
+    const exactMatch =
+        normalizeTrackName(query) ===
+        normalizeTrackName(
+            candidate.trackName || candidate.name
+        );
+
+    const difference = Math.abs(
+        Number(candidate.duration) - info.duration
+    );
+
+    const rank = [
+        exactMatch ? 0 : 1,
+        alignmentRequired ? 1 : 0,
+        Number.isFinite(difference)
+            ? difference
+            : Infinity,
+        candidate.syncedLyrics?.trim() ? 0 : 1
+    ];
+
+    const isBetter = !bestRank || rank.some(
+        (value, index) =>
+            value < bestRank[index] &&
+            rank.slice(0, index).every(
+                (previous, i) => previous === bestRank[i]
+            )
+    );
+
+    if (isBetter) {
+        bestTrack = candidate;
+        bestRank = rank;
+    }
+
+    // Stop when a strong match needs no alignment
+
+    if (exactMatch && !alignmentRequired) {
+        break;
+    }
+}
+
+const track = bestTrack;
+
+  
+    console.log("[Selected Track]", {
+    id: track?.id,
+    name: track?.trackName,
+    artist: track?.artistName,
+    duration: track?.duration,
+    videoDuration: info.duration
+});
 
 
     // No reference lyrics available
@@ -512,6 +530,31 @@ async function loadLyrics(info) {
 
     );
 
+    const alignmentRequired = needsAlignment(
+      track,
+      info.duration
+    );
+
+    const trackDuration =
+      Number.isFinite(track.duration)
+        ? `${track.duration.toFixed(2)}s`
+        : "unknown";
+
+    const durationDifference =
+      Number.isFinite(track.duration)
+        ? `${Math.abs(
+            track.duration - info.duration
+          ).toFixed(2)}s`
+        : "unknown";
+
+    console.log(
+      `[Lyrics] MATCHED | ${info.videoId} | Track: ${track.trackName || track.name || "unknown"} | LRCLIB: ${trackDuration} | Video: ${info.duration.toFixed(2)}s | Difference: ${durationDifference}`
+    );
+
+    console.log(
+      `[Alignment] CHECK | ${info.videoId} | Required: ${alignmentRequired} | Threshold: >3s`
+    );
+
 
     // ======================================
     // STEP D: SIMPLE ALIGNMENT DECISION
@@ -521,9 +564,13 @@ async function loadLyrics(info) {
 
       provisional.length &&
 
-      !needsAlignment(track, info.duration)
+      !alignmentRequired
 
     ) {
+
+      console.log(
+        `[Alignment] NOT NEEDED | ${info.videoId} | LRCLIB timestamps accepted`
+      );
 
       lyrics = provisional;
 
@@ -554,7 +601,15 @@ async function loadLyrics(info) {
       ? ""
       : "Synchronizing lyrics...";
 
+    if (provisional.length) {
+      requestTranslation(info, version, provisional);
+    }
+
     const alignmentStartTime = Date.now();
+
+    console.log(
+      `[Alignment] STARTED | ${info.videoId} | Reference lines: ${reference.length} | Duration: ${info.duration.toFixed(2)}s`
+    );
 
     try {
 
@@ -638,20 +693,30 @@ async function loadLyrics(info) {
       // STEP H: REPLACE OLD TIMESTAMPS
       // ====================================
 
-      lyrics = result.lyrics;
+      lyrics = preserveTranslations(
+        result.lyrics,
+        lyrics
+      );
+
+      console.log(
+        `[Alignment] DONE | ${info.videoId} | Lines: ${result.lyrics.length} | Total: ${((Date.now() - alignmentStartTime) / 1000).toFixed(2)}s`
+      );
 
     } catch (error) {
 
       if (!current()) return;
 
-      console.warn(
-        `[Alignment] FALLBACK | ${error.message} | ${((Date.now() - alignmentStartTime) / 1000).toFixed(2)}s`
+      console.error(
+        `[Alignment] FAILED | ${info.videoId} | ${error.message} | Falling back to LRCLIB timestamps | ${((Date.now() - alignmentStartTime) / 1000).toFixed(2)}s`
       );
 
 
       // Gemini failed: retain available lyrics
 
-      lyrics = provisional;
+      lyrics = preserveTranslations(
+        provisional,
+        lyrics
+      );
 
     }
 
@@ -689,11 +754,42 @@ async function loadLyrics(info) {
 // 12. TRANSLATION AND TRANSLITERATION
 // ==========================================
 
-async function requestTranslation(info, version) {
+async function requestTranslation(
+  info,
+  version,
+  targetLyrics = lyrics
+) {
 
   const startTime = Date.now();
 
+  const requestLyrics = targetLyrics.map(
+    line => ({ ...line })
+  );
+
+  const requestKey = JSON.stringify(
+    requestLyrics.map(line => line.text)
+  );
+
+  if (
+    requestKey === translationRequestKey &&
+    ["loading", "success", "unavailable"]
+      .includes(translationStatus)
+  ) {
+    console.log(
+      `[Translation] REUSE | ${info.videoId} | Status: ${translationStatus} | Same lyric text`
+    );
+    return;
+  }
+
+  const requestId = ++translationRequestId;
+
+  translationRequestKey = requestKey;
+
   translationStatus = "loading";
+
+  console.log(
+    `[Translation] STARTED | ${info.videoId} | Lines: ${requestLyrics.length}`
+  );
 
   try {
 
@@ -702,7 +798,9 @@ async function requestTranslation(info, version) {
 
         type: "TRANSLATE_LYRICS",
 
-        lyrics
+        lyrics: requestLyrics,
+
+        videoId: info.videoId
 
       });
 
@@ -735,15 +833,15 @@ async function requestTranslation(info, version) {
 
       Array.isArray(translated) &&
 
-      translated.length === lyrics.length &&
+      translated.length === requestLyrics.length &&
 
       translated.every((line, index) =>
 
-        line.start === lyrics[index].start &&
+        line.start === requestLyrics[index].start &&
 
-        line.end === lyrics[index].end &&
+        line.end === requestLyrics[index].end &&
 
-        line.text === lyrics[index].text &&
+        line.text === requestLyrics[index].text &&
 
         typeof line.translation === "string" &&
 
@@ -755,15 +853,36 @@ async function requestTranslation(info, version) {
 
       throw new Error(
         "Invalid translation response"
+
       );
 
     }
 
-    lyrics = translated;
+    if (
+      !isCurrentSong(info, version) ||
+      requestId !== translationRequestId ||
+      lyrics.length !== translated.length ||
+      !lyrics.every((line, index) =>
+        line.text === translated[index].text
+      )
+    ) {
+      return;
+    }
+
+    lyrics = lyrics.map((line, index) => ({
+      ...line,
+      translation: translated[index].translation,
+      transliteration: translated[index].transliteration
+    }));
 
     translationStatus = "success";
 
     translationProvider = response.provider;
+
+    logTranslationAttempts(
+      info.videoId,
+      response.providerAttempts
+    );
 
     const processingTime =
       Date.now() - startTime;
@@ -775,30 +894,81 @@ async function requestTranslation(info, version) {
 
       translationStatus = "unavailable";
 
-      console.warn(
-        `[Translation] UNAVAILABLE | ${processingTime}ms`
+      console.log(
+        `[Translation] DONE | ${info.videoId} | Status: unavailable | ${processingTime}ms`
       );
 
+    } else {
+      console.log(
+        `[Translation] DONE | ${info.videoId} | Provider: ${response.provider} | Cache: ${response.cached ? "hit" : "miss"} | Backend: ${response.processingTime}ms | Total: ${processingTime}ms`
+      );
     }
 
   } catch (error) {
 
-    if (!isCurrentSong(info, version)) {
-
+    if (
+      !isCurrentSong(info, version) ||
+      requestId !== translationRequestId
+    ) {
       return;
-
     }
+
+    logTranslationAttempts(
+      info.videoId,
+      error?.providerAttempts
+    );
 
     translationStatus = "failed";
 
     console.error(
-      `[Translation] FAILED | ${error.message} | ${Date.now() - startTime}ms`
+      `[Translation] FAILED | ${info.videoId} | ${error.message} | ${Date.now() - startTime}ms`
     );
 
 
     // Original lyrics remain available
 
   }
+
+}
+
+function logTranslationAttempts(videoId, attempts) {
+
+  for (const attempt of attempts || []) {
+    const message =
+      `[Translation Provider] ${String(attempt.outcome).toUpperCase()}` +
+      ` | ${videoId} | ${attempt.provider}` +
+      ` | Code: ${attempt.code || "OK"}` +
+      ` | HTTP: ${attempt.httpStatus ?? "N/A"}` +
+      ` | ${attempt.durationMs}ms`;
+
+    if (attempt.outcome === "failed") {
+      console.warn(message);
+    } else {
+      console.info(message);
+    }
+  }
+
+}
+
+function preserveTranslations(targetLyrics, sourceLyrics) {
+
+  return targetLyrics.map((line, index) => {
+    const source = sourceLyrics[index];
+
+    if (!source || source.text !== line.text) {
+      return line;
+    }
+
+    return {
+      ...line,
+      ...(typeof source.translation === "string"
+        ? { translation: source.translation }
+        : {}),
+      ...(typeof source.transliteration === "string"
+        ? { transliteration: source.transliteration }
+        : {})
+    };
+  });
 
 }
 

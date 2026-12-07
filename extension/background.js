@@ -57,9 +57,16 @@ async function backendRequest(
   const data = await response.json();
 
   if (!response.ok || !data.success) {
-    throw new Error(
-      data.message || "Backend request failed"
+    const error = new Error(
+      data.errorCode
+        ? `${data.errorCode}: ${data.message || "Backend request failed"}`
+        : data.message || "Backend request failed"
     );
+    error.code = data.errorCode;
+    error.providerAttempts = Array.isArray(data.providerAttempts)
+      ? data.providerAttempts
+      : [];
+    throw error;
   }
 
   return data;
@@ -99,7 +106,10 @@ chrome.runtime.onMessage.addListener(
 
         task = backendRequest(
           "/api/translate",
-          { lyrics: request.lyrics },
+          {
+            lyrics: request.lyrics,
+            videoId: request.videoId
+          },
           120000
         );
 

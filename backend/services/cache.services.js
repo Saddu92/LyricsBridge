@@ -17,9 +17,10 @@ const GOOGLE_CACHE_TTL = 24 * 60 * 60;
 // GENERATE CACHE KEY
 // ==========================================
 
-export function generateCacheKey(
+function createCacheKey(
   lyrics,
-  metadata = {}
+  metadata,
+  normalizeLyrics
 ) {
 
   const content = JSON.stringify({
@@ -34,7 +35,16 @@ export function generateCacheKey(
 
     language: metadata.language || "",
 
-    lyrics: lyrics.map(line => line.text)
+    lyrics: lyrics.map(line => {
+      if (!normalizeLyrics) {
+        return line.text;
+      }
+
+      return line.text
+        .normalize("NFKC")
+        .replace(/\s+/gu, " ")
+        .trim();
+    })
 
   });
 
@@ -46,34 +56,91 @@ export function generateCacheKey(
 
 }
 
+export function generateCacheKey(lyrics, metadata = {}) {
+  return createCacheKey(lyrics, metadata, true);
+}
+
+export function generateLegacyCacheKey(lyrics, metadata = {}) {
+  return createCacheKey(lyrics, metadata, false);
+}
+
 
 // ==========================================
 // GET CACHED TRANSLATION
 // ==========================================
-export async function getCachedTranslation(key) {
+export async function getCachedTranslation(
+  key,
+  redisClient = redis
+) {
 
   try {
 
-    const cached = await redis.get(key);
-
-    if (!cached) {
-
-      return null;
-
-    }
-
-    return cached;
+    const cached = await redisClient.get(key);
+    return {
+      value: cached || null,
+      readFailed: false
+    };
 
   } catch (error) {
 
     console.warn(
-      "[Translation Cache] READ FAILED:",
-      error.name
+      `[Translation Cache] READ FAILED | Key: ${key.slice(-12)} | Error: ${error.name}`
     );
 
-    return null;
+    return {
+      value: null,
+      readFailed: true
+    };
 
   }
+
+}
+
+
+// ==========================================
+// VALIDATE CACHED TRANSLATION
+// ==========================================
+
+export function getCachedTranslationInvalidReason(
+  cached,
+  lyrics
+) {
+
+  if (!cached || typeof cached !== "object") {
+    return "missing or invalid cache value";
+  }
+
+  if (
+    !["gemini", "openrouter", "google"]
+      .includes(cached.provider)
+  ) {
+    return "unsupported provider";
+  }
+
+  if (!Array.isArray(cached.translations)) {
+    return "translations are not an array";
+  }
+
+  if (cached.translations.length !== lyrics.length) {
+    return "line count mismatch";
+  }
+
+  for (let index = 0; index < lyrics.length; index++) {
+    const translation = cached.translations[index];
+
+    if (typeof translation !== "string") {
+      return `invalid translation type at line ${index}`;
+    }
+
+    if (
+      lyrics[index].text.trim() &&
+      !translation.trim()
+    ) {
+      return `empty translation at line ${index}`;
+    }
+  }
+
+  return null;
 
 }
 
@@ -84,7 +151,8 @@ export async function getCachedTranslation(key) {
 
 export async function saveCachedTranslation(
   key,
-  result
+  result,
+  redisClient = redis
 ) {
 
   if (
@@ -92,7 +160,11 @@ export async function saveCachedTranslation(
     result.translationStatus !== "success"
   ) {
 
-    return;
+    console.info(
+      `[Translation Cache] SAVE SKIPPED | Key: ${key.slice(-12)} | Status: ${result.translationStatus}`
+    );
+
+    return false;
 
   }
 
@@ -115,18 +187,27 @@ export async function saveCachedTranslation(
 
   try {
 
-    await redis.set(
+    await redisClient.set(
       key,
       cacheData,
       { ex: ttl }
     );
+    console.log(
+      `[Translation Cache] SAVE | Key: ${key.slice(-12)}` +
+      ` | Provider: ${result.provider}` +
+      ` | Lines: ${result.lyrics.length}` +
+      ` | TTL: ${ttl / 86400} days`
+    );
+
+    return true;
 
   } catch (error) {
 
     console.warn(
-      "[Translation Cache] WRITE FAILED:",
-      error.name
+      `[Translation Cache] SAVE FAILED | Key: ${key.slice(-12)} | Error: ${error.name}`
     );
+
+    return false;
 
   }
 

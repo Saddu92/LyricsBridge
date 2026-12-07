@@ -1,3 +1,16 @@
+const LYRICS_CONFIG = Object.freeze({
+    SYNC_TOLERANCE: 3,
+    MAX_PARTIAL_DURATION_DIFF: 30,
+    MAX_EXACT_DURATION_DIFF: 60,
+    MIN_PARTIAL_TITLE_LENGTH: 5,
+    MAX_TIMESTAMP_OVERFLOW: 3,
+    EARLY_END_THRESHOLD: 30,
+    MIN_COVERAGE: 0.85
+});
+
+
+
+
 // ==========================================
 // 1. CLEAN YOUTUBE TITLE
 // ==========================================
@@ -162,13 +175,21 @@ function generateSearchQueries(title) {
 
   const parts = mainTitle.split(/\s+[-–—]\s+/);
 
+  addQuery(extractSongName(mainTitle));
+
+  const titleWords = extractSongName(mainTitle)
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (titleWords.length > 3) {
+    addQuery(titleWords.slice(0, 3).join(" "));
+  }
+
   for (const part of parts) {
 
     addQuery(extractSongName(part));
 
   }
-
-  addQuery(extractSongName(mainTitle));
 
   addQuery(cleanSongTitle(rawTitle));
 
@@ -276,17 +297,66 @@ function detectLyricsLanguage(text = "") {
 // ==========================================
 
 function normalizeTrackName(text = "") {
+    return String(text)
+        .normalize("NFKC")
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, "")
+        .replace(/\[[^\]]*\]/g, "")
+        .replace(/[^\p{L}\p{N}\p{M}]/gu, "");
+}
 
-  return text
+function getRawTimestamps(lrc = "") {
 
-    .normalize("NFKC")
+    return [...(lrc || "").matchAll(
+        /\[(\d+):(\d+(?:\.\d+)?)\]/g
+    )]
+    .map(match =>
+        Number(match[1]) * 60 + Number(match[2])
+    )
+    .sort((a, b) => a - b);
+}
 
-    .toLowerCase()
 
-    .replace(/\([^)]*\)/g, "")
+function hasConflictingDurations(selected, candidates) {
 
-    .replace(/[^\p{L}\p{N}]/gu, "");
+    const timestamps = getRawTimestamps(
+        selected.syncedLyrics
+    );
 
+    if (!timestamps.length) return false;
+
+    const signature = timestamps.join(",");
+
+    const selectedName = normalizeTrackName(
+        selected.trackName || selected.name
+    );
+
+    return candidates.some(track => {
+
+        if (track.id === selected.id) return false;
+
+        const name = normalizeTrackName(
+            track.trackName || track.name
+        );
+
+        if (name !== selectedName) return false;
+
+        if (!track.syncedLyrics?.trim()) return false;
+
+        const difference = Math.abs(
+            Number(track.duration) -
+            Number(selected.duration)
+        );
+
+        if (!Number.isFinite(difference) ||
+            difference <= LYRICS_CONFIG.SYNC_TOLERANCE) {
+            return false;
+        }
+
+        return getRawTimestamps(
+            track.syncedLyrics
+        ).join(",") === signature;
+    });
 }
 
 
@@ -295,187 +365,169 @@ function normalizeTrackName(text = "") {
 // ==========================================
 
 function selectIntelligentTrack(
-  results,
-  query,
-  duration,
-  videoTitle = ""
+    results,
+    query,
+    duration,
+    videoTitle = ""
 ) {
 
-  const normalizedQuery =
-    normalizeTrackName(query);
+    if (!Array.isArray(results)) return null;
 
-  const expectedLanguage =
-    detectExpectedLanguage(videoTitle);
+    if (!Number.isFinite(duration) || duration <= 0) {
+        return null;
+    }
 
+    const normalizedQuery = normalizeTrackName(query);
 
-  const candidates = results
+    if (!normalizedQuery) return null;
 
-    .filter(track =>
+    const expectedLanguage =
+        detectExpectedLanguage(videoTitle);
 
-      track.syncedLyrics?.trim() ||
-      track.plainLyrics?.trim()
+    const candidates = [];
 
-    )
+    for (const track of results) {
 
-    .map(track => {
-
-      const trackName = normalizeTrackName(
-        track.trackName || track.name || ""
-      );
-
-
-      // Title matching
-
-     // Title matching
-
-let titleScore = 0;
-
-// Exact match
-if (trackName === normalizedQuery) {
-
-  titleScore = 100;
-
-}
-
-// Partial match in either direction
-else if (
-
-  trackName.length >= 5 &&
-
-  normalizedQuery.length >= 5 &&
-
-  (
-    normalizedQuery.includes(trackName) ||
-    trackName.includes(normalizedQuery)
-  )
-
-) {
-
-  titleScore = 75;
-
-}
-
-
-      // Duration matching
-
-      const difference = Math.abs(
-        track.duration - duration
-      );
-
-      let durationScore = 0;
-
-      if (difference <= 5) {
-
-        durationScore = 30;
-
-      } else if (difference <= 15) {
-
-        durationScore = 20;
-
-      } else if (difference <= 30) {
-
-        durationScore = 10;
-
-      }
-
-
-      // Language matching
-
-      const lyricsText =
-        track.plainLyrics ||
-        track.syncedLyrics ||
-        "";
-
-      const lyricsLanguage =
-        detectLyricsLanguage(lyricsText);
-
-      const metadataLanguage =
-        detectExpectedLanguage(
-          `${track.trackName} ${track.albumName}`
+        const hasSync = Boolean(
+            track.syncedLyrics?.trim()
         );
 
-      const detectedLanguage =
-        lyricsLanguage || metadataLanguage;
+        const hasPlain = Boolean(
+            track.plainLyrics?.trim()
+        );
 
-      const comparableLanguage =
-        detectedLanguage &&
-        detectedLanguage !== "devanagari";
+        if (!hasSync && !hasPlain) continue;
 
-      const languageMismatch = Boolean(
+        // 1. Match song name
 
-        expectedLanguage &&
+        const name = normalizeTrackName(
+            track.trackName || track.name
+        );
 
-        comparableLanguage &&
+        if (!name) continue;
 
-        expectedLanguage !== detectedLanguage
+        const exactMatch = name === normalizedQuery;
 
-      );
+        const partialMatch =
+            name.length >=
+                LYRICS_CONFIG.MIN_PARTIAL_TITLE_LENGTH &&
 
-      const languageScore =
+            normalizedQuery.length >=
+                LYRICS_CONFIG.MIN_PARTIAL_TITLE_LENGTH &&
 
-        expectedLanguage &&
-        expectedLanguage === detectedLanguage
+            (
+                name.includes(normalizedQuery) ||
+                normalizedQuery.includes(name)
+            );
 
-          ? 50
-          : 0;
+        if (!exactMatch && !partialMatch) continue;
 
+        // 2. Validate language
 
-      // Prefer synchronized lyrics
+        const detectedLanguage =
+            detectLyricsLanguage(
+                track.plainLyrics ||
+                track.syncedLyrics ||
+                ""
+            ) ||
+            detectExpectedLanguage(
+                `${track.trackName} ${track.albumName}`
+            );
 
-      const syncedScore =
-        track.syncedLyrics?.trim() ? 20 : 0;
+        const languageMismatch =
+            expectedLanguage &&
+            detectedLanguage &&
+            detectedLanguage !== "devanagari" &&
+            expectedLanguage !== detectedLanguage;
 
+        if (languageMismatch) continue;
 
-      return {
+        // 3. Validate duration
 
-        track,
+        const trackDuration = Number(track.duration);
 
-        difference,
+        const validDuration =
+            Number.isFinite(trackDuration) &&
+            trackDuration > 0;
 
+        const difference = validDuration
+            ? Math.abs(trackDuration - duration)
+            : Infinity;
 
-        languageMismatch,
+        const maxDifference = exactMatch
+            ? LYRICS_CONFIG.MAX_EXACT_DURATION_DIFF
+            : LYRICS_CONFIG.MAX_PARTIAL_DURATION_DIFF;
 
-        titleScore,
+        if (validDuration && difference > maxDifference) {
+            continue;
+        }
 
-        score:
-          titleScore +
-          durationScore +
-          languageScore +
-          syncedScore
+        // Unknown duration: only accept exact title
+        if (!validDuration && !exactMatch) continue;
 
-      };
+        candidates.push({
+            track,
+            exactMatch,
+            hasSync,
+            difference,
+            languageMatch: Boolean(
+                expectedLanguage &&
+                detectedLanguage === expectedLanguage
+            ),
+            directSync:
+                hasSync &&
+                difference <= LYRICS_CONFIG.SYNC_TOLERANCE
+        });
+    }
 
+    // Priority-based selection
+
+    candidates.sort((a, b) =>
+
+        // Exact title first
+        Number(b.exactMatch) -
+        Number(a.exactMatch) ||
+
+        // Confirmed language first
+        Number(b.languageMatch) -
+        Number(a.languageMatch) ||
+
+        // Ready-to-use synchronized lyrics
+        Number(b.directSync) -
+        Number(a.directSync) ||
+
+        // Closest duration
+        a.difference - b.difference ||
+
+        // Prefer synchronized lyrics on ties
+        Number(b.hasSync) -
+        Number(a.hasSync)
+
+    );
+
+    const selected = candidates[0];
+
+    if (!selected) return null;
+
+    const track = {
+        ...selected.track,
+
+        suspiciousSync: hasConflictingDurations(
+            selected.track,
+            candidates.map(item => item.track)
+        )
+    };
+
+    console.log("[Track Selected]", {
+        id: track.id,
+        name: track.trackName,
+        duration: track.duration,
+        difference: selected.difference,
+        exactMatch: selected.exactMatch,
+        suspiciousSync: track.suspiciousSync
     });
 
-
-
-const validCandidates = candidates
-
-  .filter(item =>
-
-    !item.languageMismatch &&
-
-    item.titleScore >= 75 &&
-
-    item.difference <= 30
-
-  )
-
-  .sort((a, b) =>
-
-    b.score - a.score ||
-
-    a.difference - b.difference
-
-  );
-
-const selected = validCandidates[0];
-
-if (!selected) {
-  return null;
-}
-
-return selected.track;
+    return track;
 }
 
 
@@ -487,86 +539,113 @@ return selected.track;
 
 function needsAlignment(track, videoDuration) {
 
-  if (!track) return false;
+    if (!track) return false;
 
-  if (!track.syncedLyrics?.trim()) return true;
+    function requireAlignment(reason) {
 
-  if (!Number.isFinite(track.duration)) return true;
+        console.log(
+            `[Alignment] Required: ${reason}`
+        );
 
-  // RULE 1: Metadata duration mismatch
+        return true;
+    }
 
-  const durationDifference = Math.abs(
-    track.duration - videoDuration
-  );
+    // 1. Plain lyrics only
 
-  if (durationDifference > 3) {
+    if (!track.syncedLyrics?.trim()) {
+        return requireAlignment("No synced lyrics");
+    }
 
-    return true;
+    // 2. Validate durations
 
-  }
+    const trackDuration = Number(track.duration);
 
+    if (
+        !Number.isFinite(trackDuration) ||
+        !Number.isFinite(videoDuration) ||
+        trackDuration <= 0 ||
+        videoDuration <= 0
+    ) {
+        return requireAlignment("Invalid duration");
+    }
 
-  // RULE 2: Check raw timestamps before filtering
+    // 3. Metadata duration mismatch
 
-  const timestamps = [
-    ...track.syncedLyrics.matchAll(
-      /\[(\d+):(\d+(?:\.\d+)?)\]/g
-    )
-  ].map(match =>
-    Number(match[1]) * 60 + Number(match[2])
-  );
+    const difference = Math.abs(
+        trackDuration - videoDuration
+    );
 
-  if (!timestamps.length) {
-    return true;
-  }
+    if (difference > LYRICS_CONFIG.SYNC_TOLERANCE) {
+        return requireAlignment("Duration mismatch");
+    }
 
-  const lastTimestamp = Math.max(...timestamps);
+    // 4. Identical timestamps with conflicting durations
 
-  const overflow = lastTimestamp - videoDuration;
+    if (track.suspiciousSync) {
+        return requireAlignment(
+            "Conflicting LRCLIB durations"
+        );
+    }
 
-  if (overflow > 3) {
+    // 5. Validate raw timestamps
 
-    return true;
+    const timestamps = getRawTimestamps(
+        track.syncedLyrics
+    );
 
-  }
+    if (!timestamps.length) {
+        return requireAlignment("Missing timestamps");
+    }
 
+    const lastTimestamp =
+        timestamps[timestamps.length - 1];
 
-  // RULE 3: Validate parsed lyrics
+    if (
+        lastTimestamp - videoDuration >
+        LYRICS_CONFIG.MAX_TIMESTAMP_OVERFLOW
+    ) {
+        return requireAlignment("Timestamp overflow");
+    }
 
-  const parsedLyrics = parseLRC(
-    track.syncedLyrics,
-    videoDuration
-  );
+    // 6. Validate parsed lyrics
 
-  if (!parsedLyrics.length) {
-    return true;
-  }
+    const parsed = parseLRC(
+        track.syncedLyrics,
+        videoDuration
+    );
 
+    if (!parsed.length) {
+        return requireAlignment("Invalid parsed lyrics");
+    }
 
-  // RULE 4: Suspiciously early ending
+    // 7. Suspiciously early ending
 
-  const lastLyric =
-    parsedLyrics[parsedLyrics.length - 1];
+    const lastLyric = parsed[parsed.length - 1];
 
-  const remainingDuration =
-    videoDuration - lastLyric.start;
+    const remainingDuration =
+        videoDuration - lastLyric.start;
 
-  const coverage =
-    lastLyric.start / videoDuration;
+    const coverage =
+        lastLyric.start / videoDuration;
 
-  if (
-    remainingDuration > 30 &&
-    coverage < 0.85
-  ) {
+    if (
+        remainingDuration >
+            LYRICS_CONFIG.EARLY_END_THRESHOLD &&
 
-    return true;
+        coverage <
+            LYRICS_CONFIG.MIN_COVERAGE
+    ) {
+        return requireAlignment("Low timestamp coverage");
+    }
 
-  }
+    // All checks passed
 
-  return false;
+    console.log(
+        "[Alignment] LRCLIB timestamps accepted"
+    );
 
+    return false;
 }
-
 
 // ==========================================
 // 9. EXTRACT REFERENCE LYRICS FOR GEMINI

@@ -1,4 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
+import {
+    classifyApiError
+} from "../utils/api-error.js";
 
 import { alignWithGemini } from
   "../providers/gemini-alignment.provider.js";
@@ -122,15 +125,24 @@ async function processJob(job) {
 
   } catch (error) {
 
+    const diagnostic = classifyApiError(error);
+
     job.status = "failed";
 
-    job.error = "Alignment processing failed";
+    job.error =
+        `${diagnostic.code}: ${diagnostic.reason}`;
 
     console.error(
-      `[Alignment Job] FAILED | ${job.videoId} | ${error.code || error.status || error.name} | ${((Date.now() - job.createdAt) / 1000).toFixed(2)}s`
+        `[Alignment Job] FAILED` +
+        ` | Video: ${job.videoId}` +
+        ` | Code: ${diagnostic.code}` +
+        ` | HTTP: ${diagnostic.status ?? "N/A"}` +
+        ` | Total: ${(
+            (Date.now() - job.createdAt) / 1000
+        ).toFixed(2)}s`
     );
 
-  } finally {
+} finally {
 
     job.completedAt = Date.now();
 
