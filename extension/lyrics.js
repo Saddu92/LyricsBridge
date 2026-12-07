@@ -1,5 +1,9 @@
-// 1. Clean the YouTube video title
+// ==========================================
+// 1. CLEAN YOUTUBE TITLE
+// ==========================================
+
 function cleanSongTitle(title) {
+
   return title
     .replace(/ - YouTube$/i, "")
     .replace(/\([^)]*\)/g, "")
@@ -12,120 +16,16 @@ function cleanSongTitle(title) {
     .replace(/\s*-\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
 }
 
-// 2. Select the best available song
-// function selectBestTrack(results, duration) {
-//   const candidates = results.filter(
-//     (track) => track.syncedLyrics || track.plainLyrics
-//   );
 
-//   if (!candidates.length) return null;
+// ==========================================
+// 2. PARSE LRC TIMESTAMPS
+// ==========================================
 
-//   // Prefer tracks with a similar duration
-//   if (Number.isFinite(duration)) {
-//     candidates.sort((a, b) => {
-//       return (
-//         Math.abs(a.duration - duration) -
-//         Math.abs(b.duration - duration)
-//       );
-//     });
-//   }
-
-//   // Allow a small difference for music video intros
-//   const matchingTracks = Number.isFinite(duration)
-//     ? candidates.filter(
-//         (track) => Math.abs(track.duration - duration) <= 15
-//       )
-//     : candidates;
-
-//   return (
-//     matchingTracks.find((track) => track.syncedLyrics) ||
-//     matchingTracks[0] ||
-//     null
-//   );
-// }
-
-function selectBestTrack(results, duration) {
-
-  console.log("[LB Match] Video duration:", duration);
-
-  console.log(
-    "[LB Match] Total API results:",
-    results.length
-  );
-
-  console.table(
-    results.map(track => ({
-      id: track.id,
-
-      song: track.trackName,
-
-      artist: track.artistName,
-
-      album: track.albumName,
-
-      duration: track.duration,
-
-      difference: Math.abs(
-        track.duration - duration
-      ).toFixed(2),
-
-      synced: !!track.syncedLyrics,
-
-      plain: !!track.plainLyrics,
-
-      durationMatch:
-        Math.abs(track.duration - duration) <= 15
-    }))
-  );
-
-  const candidates = results.filter(
-    track => track.syncedLyrics || track.plainLyrics
-  );
-
-  console.log(
-    "[LB Match] Tracks containing lyrics:",
-    candidates.length
-  );
-
-  if (!candidates.length) return null;
-
-  if (Number.isFinite(duration)) {
-
-    candidates.sort(
-      (a, b) =>
-        Math.abs(a.duration - duration) -
-        Math.abs(b.duration - duration)
-    );
-  }
-
-  const matchingTracks = Number.isFinite(duration)
-
-    ? candidates.filter(
-        track =>
-          Math.abs(track.duration - duration) <= 15
-      )
-
-    : candidates;
-
-  console.log(
-    "[LB Match] Tracks after duration filtering:",
-    matchingTracks.length
-  );
-
-  const selected =
-    matchingTracks.find(track => track.syncedLyrics) ||
-    matchingTracks[0] ||
-    null;
-
-  console.log("[LB Match] Selected track:", selected);
-
-  return selected;
-}
-
-// 3. Convert LRC format into JavaScript objects
 function parseLRC(lrc, duration) {
+
   if (!lrc) return [];
 
   const parsed = [];
@@ -133,7 +33,9 @@ function parseLRC(lrc, duration) {
   const lines = lrc.split("\n");
 
   for (const line of lines) {
-    const pattern = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
+
+    const pattern =
+      /\[(\d+):(\d+(?:\.\d+)?)\]/g;
 
     const matches = [...line.matchAll(pattern)];
 
@@ -142,32 +44,63 @@ function parseLRC(lrc, duration) {
     const text = line.replace(pattern, "").trim();
 
     for (const match of matches) {
+
       const minutes = Number(match[1]);
+
       const seconds = Number(match[2]);
 
       const start = minutes * 60 + seconds;
 
       parsed.push({
-        start: start,
-        text: text
+        start,
+        text
       });
+
     }
+
   }
 
-  // Sort according to playback time
   parsed.sort((a, b) => a.start - b.start);
 
-  // Calculate the end time of every line
-  return parsed.map((line, index) => ({
-    start: line.start,
-    end:
-      parsed[index + 1]?.start ??
-      (Number.isFinite(duration)
-        ? Math.max(line.start, duration)
-        : line.start + 5),
-    text: line.text
-  }));
+  return parsed
+
+    .map((line, index) => ({
+
+      start: line.start,
+
+      end:
+        parsed[index + 1]?.start ??
+        (
+          Number.isFinite(duration)
+            ? Math.max(line.start, duration)
+            : line.start + 5
+        ),
+
+      text: line.text
+
+    }))
+
+    .filter(line =>
+
+      line.text &&
+
+      line.start >= 0 &&
+
+      line.end > line.start &&
+
+      (
+        !Number.isFinite(duration) ||
+        line.end <= duration
+      )
+
+    );
+
 }
+
+
+// ==========================================
+// 3. GENERATE LRCLIB SEARCH QUERIES
+// ==========================================
 
 function generateSearchQueries(title) {
 
@@ -192,68 +125,64 @@ function generateSearchQueries(title) {
     if (query.length >= 3) {
       queries.add(query);
     }
+
   }
 
-function extractSongName(value) {
 
-  return value
+  function extractSongName(value) {
 
-    // Remove brackets and their contents
-    .replace(/\([^)]*\)/g, "")
-    .replace(/\[[^\]]*\]/g, "")
+    return value
 
-    // Remove promotional phrases
-    .split(
-      /\b(?:music\s+video|music\s+song|full\s+song|full\s+video|official|full|lyrical|lyrics|lyric|video|audio|teaser|promo|trailer|4k|hd)\b/i
-    )[0]
+      .replace(/\([^)]*\)/g, "")
 
-    // Remove explicit language labels
-    .replace(
-      /\b(Tamil|Telugu|Malayalam|Kannada|Hindi)\b/gi,
-      ""
-    )
+      .replace(/\[[^\]]*\]/g, "")
 
-    // Remove leftover promotional words
-    .replace(
-      /\b(?:music|song|version)\s*$/gi,
-      ""
-    )
+      .split(
+        /\b(?:music\s+video|music\s+song|full\s+song|full\s+video|official|full|lyrical|lyrics|lyric|video|audio|teaser|promo|trailer|4k|hd)\b/i
+      )[0]
 
-    // Remove unnecessary separators
-    .replace(/[-–—:\s]+$/g, "")
+      .replace(
+        /\b(Tamil|Telugu|Malayalam|Kannada|Hindi)\b/gi,
+        ""
+      )
 
-    .replace(/\s+/g, " ")
+      .replace(
+        /\b(?:music|song|version)\s*$/gi,
+        ""
+      )
 
-    .trim();
-}
-  // Handle Movie - Song or Song - Movie
+      .replace(/[-–—:\s]+$/g, "")
+
+      .replace(/\s+/g, " ")
+
+      .trim();
+
+  }
+
+
   const parts = mainTitle.split(/\s+[-–—]\s+/);
 
   for (const part of parts) {
+
     addQuery(extractSongName(part));
+
   }
 
-
-  // Clean the main title
   addQuery(extractSongName(mainTitle));
 
-
-  // Existing cleaning logic as fallback
   addQuery(cleanSongTitle(rawTitle));
 
-
-  // Original main title as last fallback
   addQuery(mainTitle);
 
-
   const result = [...queries].slice(0, 6);
-
-  console.log("[Lyrics Search] Original title:", title);
-
-  console.log("[Lyrics Search] Generated queries:", result);
-
   return result;
+
 }
+
+
+// ==========================================
+// 4. DETECT EXPECTED LANGUAGE
+// ==========================================
 
 function detectExpectedLanguage(title) {
 
@@ -266,19 +195,28 @@ function detectExpectedLanguage(title) {
   ];
 
   const matches = languages.filter(language =>
+
     new RegExp(
       `\\b${language}\\b`,
       "i"
     ).test(title)
+
   );
 
-  // Only trust an unambiguous language label
   if (matches.length === 1) {
+
     return matches[0].toLowerCase();
+
   }
 
   return null;
+
 }
+
+
+// ==========================================
+// 5. DETECT LYRICS LANGUAGE
+// ==========================================
 
 function detectLyricsLanguage(text = "") {
 
@@ -299,8 +237,11 @@ function detectLyricsLanguage(text = "") {
   const counts = Object.entries(scripts)
 
     .map(([language, pattern]) => ({
+
       language,
+
       count: (text.match(pattern) || []).length
+
     }))
 
     .sort((a, b) => b.count - a.count);
@@ -312,24 +253,46 @@ function detectLyricsLanguage(text = "") {
   );
 
   if (
+
     !counts[0] ||
+
     counts[0].count < 10 ||
+
     counts[0].count / total < 0.8
+
   ) {
+
     return null;
+
   }
 
   return counts[0].language;
+
 }
+
+
+// ==========================================
+// 6. NORMALIZE TRACK NAME
+// ==========================================
 
 function normalizeTrackName(text = "") {
 
   return text
+
     .normalize("NFKC")
+
     .toLowerCase()
+
     .replace(/\([^)]*\)/g, "")
+
     .replace(/[^\p{L}\p{N}]/gu, "");
+
 }
+
+
+// ==========================================
+// 7. SELECT BEST MATCHING TRACK
+// ==========================================
 
 function selectIntelligentTrack(
   results,
@@ -344,16 +307,14 @@ function selectIntelligentTrack(
   const expectedLanguage =
     detectExpectedLanguage(videoTitle);
 
-  console.log(
-    "[Track Matching] Expected language:",
-    expectedLanguage || "Unknown"
-  );
-
 
   const candidates = results
 
     .filter(track =>
-      track.syncedLyrics || track.plainLyrics
+
+      track.syncedLyrics?.trim() ||
+      track.plainLyrics?.trim()
+
     )
 
     .map(track => {
@@ -363,25 +324,39 @@ function selectIntelligentTrack(
       );
 
 
-      // 1. Title matching
+      // Title matching
 
-      let titleScore = 0;
+     // Title matching
 
-      if (trackName === normalizedQuery) {
+let titleScore = 0;
 
-        titleScore = 100;
+// Exact match
+if (trackName === normalizedQuery) {
 
-      } else if (
-        trackName.length >= 5 &&
-        normalizedQuery.includes(trackName)
-      ) {
+  titleScore = 100;
 
-        titleScore = 75;
+}
 
-      }
+// Partial match in either direction
+else if (
+
+  trackName.length >= 5 &&
+
+  normalizedQuery.length >= 5 &&
+
+  (
+    normalizedQuery.includes(trackName) ||
+    trackName.includes(normalizedQuery)
+  )
+
+) {
+
+  titleScore = 75;
+
+}
 
 
-      // 2. Duration matching
+      // Duration matching
 
       const difference = Math.abs(
         track.duration - duration
@@ -404,7 +379,7 @@ function selectIntelligentTrack(
       }
 
 
-      // 3. Language matching
+      // Language matching
 
       const lyricsText =
         track.plainLyrics ||
@@ -414,43 +389,42 @@ function selectIntelligentTrack(
       const lyricsLanguage =
         detectLyricsLanguage(lyricsText);
 
-
       const metadataLanguage =
         detectExpectedLanguage(
           `${track.trackName} ${track.albumName}`
         );
 
-
       const detectedLanguage =
         lyricsLanguage || metadataLanguage;
-
 
       const comparableLanguage =
         detectedLanguage &&
         detectedLanguage !== "devanagari";
 
-
       const languageMismatch = Boolean(
+
         expectedLanguage &&
+
         comparableLanguage &&
+
         expectedLanguage !== detectedLanguage
+
       );
 
-
       const languageScore =
+
         expectedLanguage &&
         expectedLanguage === detectedLanguage
+
           ? 50
           : 0;
 
 
-      // 4. Synced lyrics availability
+      // Prefer synchronized lyrics
 
       const syncedScore =
-        track.syncedLyrics ? 20 : 0;
+        track.syncedLyrics?.trim() ? 20 : 0;
 
-
-      // 5. Total score
 
       return {
 
@@ -458,17 +432,10 @@ function selectIntelligentTrack(
 
         difference,
 
-        detectedLanguage,
 
         languageMismatch,
 
         titleScore,
-
-        durationScore,
-
-        languageScore,
-
-        syncedScore,
 
         score:
           titleScore +
@@ -481,78 +448,179 @@ function selectIntelligentTrack(
     });
 
 
-  // Debug every candidate before rejecting it
 
-  console.table(
-    candidates.map(item => ({
+const validCandidates = candidates
 
-      song: item.track.trackName,
+  .filter(item =>
 
-      artist: item.track.artistName,
+    !item.languageMismatch &&
 
-      album: item.track.albumName,
+    item.titleScore >= 75 &&
 
-      language:
-        item.detectedLanguage || "Unknown",
+    item.difference <= 30
 
-      difference:
-        item.difference.toFixed(2),
+  )
 
-      mismatch:
-        item.languageMismatch,
+  .sort((a, b) =>
 
-      score: item.score
+    b.score - a.score ||
 
-    }))
+    a.difference - b.difference
+
   );
 
+const selected = validCandidates[0];
 
-  // Reject incorrect languages and unrelated songs
+if (!selected) {
+  return null;
+}
 
-  const validCandidates = candidates
-
-    .filter(item =>
-
-      !item.languageMismatch &&
-
-      item.titleScore >= 75 &&
-
-      item.difference <= 15
-
-    )
-
-    .sort((a, b) => b.score - a.score);
+return selected.track;
+}
 
 
-  const selected = validCandidates[0];
 
 
-  if (!selected) {
+// ==========================================
+// 8. DECIDE IF ALIGNMENT IS REQUIRED
+// ==========================================
 
-    console.warn(
-      "[Track Matching] No valid candidate"
-    );
+function needsAlignment(track, videoDuration) {
 
-    return null;
+  if (!track) return false;
+
+  if (!track.syncedLyrics?.trim()) return true;
+
+  if (!Number.isFinite(track.duration)) return true;
+
+  // RULE 1: Metadata duration mismatch
+
+  const durationDifference = Math.abs(
+    track.duration - videoDuration
+  );
+
+  if (durationDifference > 3) {
+
+    return true;
 
   }
 
 
-  console.log(
-    "[Track Matching] Selected:",
-    selected.track.trackName
+  // RULE 2: Check raw timestamps before filtering
+
+  const timestamps = [
+    ...track.syncedLyrics.matchAll(
+      /\[(\d+):(\d+(?:\.\d+)?)\]/g
+    )
+  ].map(match =>
+    Number(match[1]) * 60 + Number(match[2])
   );
 
-  console.log(
-    "[Track Matching] Language:",
-    selected.detectedLanguage || "Unverified"
+  if (!timestamps.length) {
+    return true;
+  }
+
+  const lastTimestamp = Math.max(...timestamps);
+
+  const overflow = lastTimestamp - videoDuration;
+
+  if (overflow > 3) {
+
+    return true;
+
+  }
+
+
+  // RULE 3: Validate parsed lyrics
+
+  const parsedLyrics = parseLRC(
+    track.syncedLyrics,
+    videoDuration
   );
 
-  console.log(
-    "[Track Matching] Score:",
-    selected.score
-  );
+  if (!parsedLyrics.length) {
+    return true;
+  }
 
 
-  return selected.track;
+  // RULE 4: Suspiciously early ending
+
+  const lastLyric =
+    parsedLyrics[parsedLyrics.length - 1];
+
+  const remainingDuration =
+    videoDuration - lastLyric.start;
+
+  const coverage =
+    lastLyric.start / videoDuration;
+
+  if (
+    remainingDuration > 30 &&
+    coverage < 0.85
+  ) {
+
+    return true;
+
+  }
+
+  return false;
+
+}
+
+
+// ==========================================
+// 9. EXTRACT REFERENCE LYRICS FOR GEMINI
+// ==========================================
+
+function extractReferenceLyrics(track) {
+
+  if (!track) return [];
+
+
+  // Prefer plain lyrics
+
+  if (track.plainLyrics?.trim()) {
+
+    return track.plainLyrics
+
+      .split(/\r?\n/)
+
+      .map(line => line.trim())
+
+      .filter(Boolean)
+
+      .map(text => ({ text }));
+
+  }
+
+
+  // Otherwise remove existing timestamps
+
+  if (track.syncedLyrics?.trim()) {
+
+    return track.syncedLyrics
+
+      .split(/\r?\n/)
+
+      .filter(line =>
+        /^\[\d+:\d+(?:\.\d+)?\]/.test(line.trim())
+      )
+
+      .map(line =>
+
+        line.replace(
+          /\[\d+:\d+(?:\.\d+)?\]/g,
+          ""
+        ).trim()
+
+      )
+
+      .filter(Boolean)
+
+      .map(text => ({ text }));
+
+  }
+
+  return [];
+
 }

@@ -50,7 +50,6 @@ export function generateCacheKey(
 // ==========================================
 // GET CACHED TRANSLATION
 // ==========================================
-
 export async function getCachedTranslation(key) {
 
   try {
@@ -59,29 +58,18 @@ export async function getCachedTranslation(key) {
 
     if (!cached) {
 
-      console.log("[Cache] MISS");
-
       return null;
 
     }
-
-    console.log("[Cache] HIT");
-
-    console.log(
-      "[Cache] Original provider:",
-      cached.provider
-    );
 
     return cached;
 
   } catch (error) {
 
     console.warn(
-      "[Cache] Read failed:",
-      error.message
+      "[Translation Cache] READ FAILED:",
+      error.name
     );
-
-    // Redis failure should not stop translation
 
     return null;
 
@@ -103,10 +91,6 @@ export async function saveCachedTranslation(
     result.provider === "none" ||
     result.translationStatus !== "success"
   ) {
-
-    console.warn(
-      "[Cache] Unsuccessful translation not cached"
-    );
 
     return;
 
@@ -137,26 +121,11 @@ export async function saveCachedTranslation(
       { ex: ttl }
     );
 
-    console.log(
-      "[Cache] Translation saved successfully"
-    );
-
-    console.log(
-      "[Cache] Provider:",
-      result.provider
-    );
-
-    console.log(
-      "[Cache] TTL:",
-      ttl,
-      "seconds"
-    );
-
   } catch (error) {
 
     console.warn(
-      "[Cache] Write failed:",
-      error.message
+      "[Translation Cache] WRITE FAILED:",
+      error.name
     );
 
   }

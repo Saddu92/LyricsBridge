@@ -1,6 +1,4 @@
 (() => {
-  console.log("[LyricBridge Player] Initialized");
-
   function broadcastPlayerInfo() {
     if (window.location.pathname !== "/watch") {
       return;

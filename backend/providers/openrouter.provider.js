@@ -12,7 +12,7 @@ function buildPrompt(lines, metadata = {}) {
 
   return `
 You are a professional multilingual song translator
-and subtitle localization expert.
+and subtitle localization expert. 
 
 Your expertise includes Tamil, Telugu, Malayalam,
 Kannada and Hindi songs, including their native
@@ -205,11 +205,6 @@ export async function translateWithOpenRouter(lines) {
 
   const startTime = Date.now();
 
-  console.log("[OpenRouter] Starting translation");
-
-  console.log("[OpenRouter] Model:", model);
-
-  console.log("[OpenRouter] Lines:", lines.length);
 
 
   const response = await fetch(API_URL, {
@@ -265,38 +260,7 @@ export async function translateWithOpenRouter(lines) {
 
   // Handle API errors
 
-//   if (!response.ok || data.error) {
-
-//     const error = new Error(
-//       data.error?.message ||
-//       `OpenRouter API error: ${response.status}`
-//     );
-
-//     error.status =
-//       Number(data.error?.code) ||
-//       response.status;
-
-//     console.error(
-//       "[OpenRouter] Failed:",
-//       error.status,
-//       error.message
-//     );
-
-//     throw error;
-
-//   }
-
 if (!response.ok || data.error) {
-
-  console.error(
-    "[OpenRouter] Full error response:",
-    JSON.stringify(data.error, null, 2)
-  );
-
-  console.log(
-    "[OpenRouter] Retry after:",
-    response.headers.get("retry-after")
-  );
 
   const error = new Error(
     data.error?.message ||
@@ -308,12 +272,6 @@ if (!response.ok || data.error) {
     response.status;
 
   error.metadata = data.error?.metadata;
-
-  console.error(
-    "[OpenRouter] Failed:",
-    error.status,
-    error.message
-  );
 
   throw error;
 
@@ -392,26 +350,10 @@ if (!response.ok || data.error) {
   }));
 
 
-  console.log(
-    "[OpenRouter] Translation successful"
-  );
+ console.log(
+  `[OpenRouter] Model: ${data.model || model} | Tokens: ${data.usage?.total_tokens ?? "N/A"}`
+);
 
-  console.log(
-    "[OpenRouter] Processing time:",
-    Date.now() - startTime,
-    "ms"
-  );
-
-  console.log(
-    "[OpenRouter] Actual model:",
-    data.model
-  );
-
-  console.log(
-    "[OpenRouter] Token usage:",
-    data.usage
-  );
-
-  return result;
+return result;
 
 }
