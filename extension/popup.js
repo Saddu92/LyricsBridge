@@ -1,223 +1,129 @@
+
 const DEFAULT_SETTINGS = {
-
   enabled: true,
-
   lyricsFormat: "roman",
-
   showTranslation: true
-
 };
 
+const enabledInput = document.getElementById("enabled");
+const translationInput = document.getElementById("showTranslation");
 
-const enabledInput =
-  document.getElementById("enabled");
+const formatInputs = document.querySelectorAll(
+  'input[name="lyricsFormat"]'
+);
 
-const translationInput =
-  document.getElementById("showTranslation");
-
-const formatInputs =
-  document.querySelectorAll(
-    'input[name="lyricsFormat"]'
-  );
-
-const saveStatus =
-  document.getElementById("saveStatus");
-
+const saveStatus = document.getElementById("saveStatus");
+const subtitleNotice = document.getElementById("subtitleNotice");
+const version = document.getElementById("version");
 
 let settings = { ...DEFAULT_SETTINGS };
+let statusTimer;
+let saveQueue = Promise.resolve();
 
+// Display version directly from manifest.json
+version.textContent = `v${chrome.runtime.getManifest().version}`;
 
-// ========================================
-// LOAD SAVED SETTINGS
-// ========================================
-
+// Load stored preferences
 async function loadSettings() {
-
-  const data = await chrome.storage.local.get(
-    DEFAULT_SETTINGS
-  );
-
-  settings = {
-    ...DEFAULT_SETTINGS,
-    ...data
-  };
-
+  settings = await chrome.storage.local.get(DEFAULT_SETTINGS);
   updateControls();
-
-  updatePreview();
-
 }
 
-
-// ========================================
-// UPDATE POPUP CONTROLS
-// ========================================
-
+// Synchronize controls with settings
 function updateControls() {
-
   enabledInput.checked = settings.enabled;
-
-  translationInput.checked =
-    settings.showTranslation;
+  translationInput.checked = settings.showTranslation;
 
   formatInputs.forEach(input => {
-
-    input.checked =
-      input.value === settings.lyricsFormat;
-
+    input.checked = input.value === settings.lyricsFormat;
   });
 
-}
-
-
-// ========================================
-// SAVE SETTINGS
-// ========================================
-
-async function saveSettings(changes) {
-
-  settings = {
-    ...settings,
-    ...changes
-  };
-
-  updatePreview();
-
-  try {
-
-    await chrome.storage.local.set(changes);
-
-    saveStatus.textContent = "Preferences saved";
-
-  } catch (error) {
-
-    saveStatus.textContent = "Unable to save";
-
-    console.error(
-      "[LyricBridge Popup]",
-      error
-    );
-
-  }
-
-}
-
-
-// ========================================
-// UPDATE PREVIEW
-// ========================================
-
-function updatePreview() {
-
-  const original =
-    document.getElementById("previewOriginal");
-
-  const translation =
-    document.getElementById("previewTranslation");
-
-  const disabled =
-    document.getElementById("previewDisabled");
-
-
-  original.style.display = "none";
-
-  translation.style.display = "none";
-
-  disabled.style.display = "none";
-
-
-  if (
-    !settings.enabled ||
-    (
-      settings.lyricsFormat === "none" &&
-      !settings.showTranslation
-    )
-  ) {
-
-    disabled.style.display = "block";
-
-    return;
-
-  }
-
-
-  if (settings.lyricsFormat === "original") {
-
-    original.textContent = "മലരേ";
-
-    original.style.display = "block";
-
-  }
-
-
-  if (settings.lyricsFormat === "roman") {
-
-    original.textContent = "Malare";
-
-    original.style.display = "block";
-
-  }
-
-
-  if (settings.showTranslation) {
-
-    translation.textContent = "O flower";
-
-    translation.style.display = "block";
-
-  }
-
-}
-
-
-// ========================================
-// EVENT LISTENERS
-// ========================================
-
-enabledInput.addEventListener("change", () => {
-
-  saveSettings({
-    enabled: enabledInput.checked
-  });
-
-});
-
-
-translationInput.addEventListener("change", () => {
-
-  saveSettings({
-    showTranslation: translationInput.checked
-  });
-
-});
-
-
-formatInputs.forEach(input => {
-
-  input.addEventListener("change", () => {
-
-    if (input.checked) {
-
-      saveSettings({
-        lyricsFormat: input.value
-      });
-
-    }
-
-  });
-
-});
-
-
-loadSettings().catch(error => {
-
-  console.error(
-    "[LyricBridge Popup] Settings error:",
-    error
+  subtitleNotice.hidden = !(
+    settings.enabled &&
+    settings.lyricsFormat === "none" &&
+    !settings.showTranslation
   );
+}
 
-  updateControls();
+// Display temporary save feedback
+function showStatus(message, isError = false) {
+  clearTimeout(statusTimer);
 
-  updatePreview();
+  saveStatus.textContent = message;
+  saveStatus.classList.toggle("error", isError);
 
-});
+  if (!isError) {
+    statusTimer = setTimeout(() => {
+      saveStatus.textContent = "Auto-save";
+    }, 1800);
+  }
+}
+
+// Save preferences sequentially
+function saveSettings(changes) {
+  saveQueue = saveQueue.then(async () => {
+    const previousSettings = { ...settings };
+
+    try {
+      await chrome.storage.local.set(changes);
+
+      settings = {
+        ...settings,
+        ...changes
+      };
+
+      updateControls();
+      showStatus("✓ Saved");
+
+    } catch (error) {
+      settings = previousSettings;
+
+      updateControls();
+      showStatus("Unable to save", true);
+
+      console.error("[LyricBridge Popup]", error);
+    }
+  });
+
+  return saveQueue;
+}
+
+// Register settings listeners
+function registerListeners() {
+  enabledInput.addEventListener("change", () => {
+    saveSettings({
+      enabled: enabledInput.checked
+    });
+  });
+
+  translationInput.addEventListener("change", () => {
+    saveSettings({
+      showTranslation: translationInput.checked
+    });
+  });
+
+  formatInputs.forEach(input => {
+    input.addEventListener("change", () => {
+      if (input.checked) {
+        saveSettings({
+          lyricsFormat: input.value
+        });
+      }
+    });
+  });
+}
+
+// Initialize popup
+async function init() {
+  try {
+    await loadSettings();
+  } catch (error) {
+    console.error("[LyricBridge Popup]", error);
+    updateControls();
+    showStatus("Unable to load", true);
+  }
+
+  registerListeners();
+}
+
+init();
