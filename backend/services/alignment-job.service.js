@@ -98,7 +98,9 @@ async function processJob(job) {
   job.status = "processing";
 
   job.startedAt = Date.now();
-
+ console.log(
+    `[Alignment Job] START | ${job.videoId} | Job: ${job.jobId}`
+  );
   try {
 
    const result = await alignWithSarvam(
@@ -119,19 +121,31 @@ async function processJob(job) {
       `[Alignment Job] COMPLETE | ${job.videoId} | Total: ${((Date.now() - job.createdAt) / 1000).toFixed(2)}s | Cached: ${cached}`
     );
 
-  } catch (error) {
+ } catch (error) {
 
-    job.status = "failed";
+  job.status = "failed";
 
-    job.error = "Alignment processing failed";
+  job.error = "Alignment processing failed";
 
   console.error(
-  `[Alignment Job] FAILED | ${job.videoId} | ` +
-  `${error.message} | ` +
-  `${((Date.now() - job.createdAt) / 1000).toFixed(2)}s`
-);
+    `[Alignment Job] FAILED | ${job.videoId}`
+  );
 
-  } finally {
+  console.error("[Error Name]", error.name);
+
+  console.error("[Error Message]", error.message);
+
+  console.error("[Error Code]", error.code);
+
+  console.error("[Error Stack]", error.stack);
+
+  console.error(
+    "[Processing Time]",
+    ((Date.now() - job.createdAt) / 1000).toFixed(2),
+    "seconds"
+  );
+
+} finally {
 
     job.completedAt = Date.now();
 

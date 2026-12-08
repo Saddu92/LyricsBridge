@@ -62,6 +62,10 @@ router.get("/cache/:videoId", async (req, res) => {
 
 router.post("/jobs", async (req, res) => {
 
+  console.log(
+  "[Alignment API] REQUEST RECEIVED |",
+  req.body?.videoId
+);
   const input = {
 
     videoId: req.body?.videoId,
