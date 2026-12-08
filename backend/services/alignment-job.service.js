@@ -125,7 +125,13 @@ async function processJob(job) {
 
   job.status = "failed";
 
-  job.error = "Alignment processing failed";
+  job.error = error.code === "ENOENT"
+  ? "Required executable not found"
+  : error.message?.includes("Insufficient lyric coverage")
+    ? "Insufficient lyric coverage"
+    : "Alignment failed. Check server logs.";
+
+console.error("[Alignment Error]", error);
 
   console.error(
     `[Alignment Job] FAILED | ${job.videoId}`
