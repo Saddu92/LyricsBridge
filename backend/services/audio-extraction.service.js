@@ -9,60 +9,115 @@ const SAMPLE_RATE = 16000;
 // ==========================================
 
 function run(command, args, input = null) {
+
   return new Promise((resolve, reject) => {
+
     const chunks = [];
-    let error = "";
+    let stderr = "";
+    let size = 0;
+
+    console.log(`[Process] START | ${command}`);
 
     const proc = spawn(command, args, {
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"]
     });
 
     const timer = setTimeout(() => {
+
       proc.kill();
+
       reject(new Error(`${command} timed out`));
+
     }, 90000);
 
-    let size = 0;
+    proc.stdout.on("data", chunk => {
 
-    proc.stdout.on("data", c => {
-      size += c.length;
+      size += chunk.length;
 
       if (size > 64 * 1024 * 1024) {
+
         proc.kill();
 
-        reject(
-          new Error(`${command} output too large`)
-        );
+        reject(new Error(
+          `${command} output too large`
+        ));
 
         return;
       }
 
-      chunks.push(c);
+      chunks.push(chunk);
+
     });
 
-    proc.stderr.on("data", c => {
-      error += c.toString();
+    proc.stderr.on("data", chunk => {
+
+      stderr = (stderr + chunk.toString()).slice(-8000);
+
     });
 
     proc.on("error", error => {
+
       clearTimeout(timer);
+
+      console.error(
+        `[Process] SPAWN FAILED | ${command}`,
+        error.message
+      );
+
       reject(error);
+
     });
 
-    proc.stdin.on("error", reject);
+    proc.stdin.on("error", error => {
 
-    proc.on("close", code => {
-      clearTimeout(timer);
-
-      if (code !== 0) {
-        return reject(new Error(error));
+      // Wait for process exit if stdin closed early.
+      if (error.code !== "EPIPE") {
+        reject(error);
       }
 
+    });
+
+    proc.on("close", (code, signal) => {
+
+      clearTimeout(timer);
+
+      console.log(
+        `[Process] EXIT | ${command} | Code: ${code} | Signal: ${signal}`
+      );
+
+      if (code !== 0) {
+
+        console.error(
+          `[Process] FAILED | ${command}`,
+          stderr
+        );
+
+        return reject(new Error(
+          `${command} failed with exit code ${code}`
+        ));
+
+      }
+
+      if (size === 0) {
+
+        return reject(new Error(
+          `${command} returned empty output`
+        ));
+
+      }
+
+      console.log(
+        `[Process] SUCCESS | ${command} | ${size} bytes`
+      );
+
       resolve(Buffer.concat(chunks));
+
     });
 
     proc.stdin.end(input || undefined);
+
   });
+
 }
 
 // ==========================================
