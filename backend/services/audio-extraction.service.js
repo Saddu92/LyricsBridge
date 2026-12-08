@@ -1,0 +1,382 @@
+import { spawn } from "node:child_process";
+
+const CHUNK_DURATION = 29;
+const CONCURRENCY = 3;
+const SAMPLE_RATE = 16000;
+
+// ==========================================
+// EXECUTE COMMAND IN MEMORY
+// ==========================================
+
+function run(command, args, input = null) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let error = "";
+
+    const proc = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    const timer = setTimeout(() => {
+      proc.kill();
+      reject(new Error(`${command} timed out`));
+    }, 90000);
+
+    let size = 0;
+
+    proc.stdout.on("data", c => {
+      size += c.length;
+
+      if (size > 64 * 1024 * 1024) {
+        proc.kill();
+
+        reject(
+          new Error(`${command} output too large`)
+        );
+
+        return;
+      }
+
+      chunks.push(c);
+    });
+
+    proc.stderr.on("data", c => {
+      error += c.toString();
+    });
+
+    proc.on("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+
+    proc.stdin.on("error", reject);
+
+    proc.on("close", code => {
+      clearTimeout(timer);
+
+      if (code !== 0) {
+        return reject(new Error(error));
+      }
+
+      resolve(Buffer.concat(chunks));
+    });
+
+    proc.stdin.end(input || undefined);
+  });
+}
+
+// ==========================================
+// CREATE WAV BUFFER
+// ==========================================
+
+function createWav(pcm) {
+  const header = Buffer.alloc(44);
+
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(SAMPLE_RATE, 24);
+  header.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+
+  return Buffer.concat([header, pcm]);
+}
+
+// ==========================================
+// TRANSCRIBE SINGLE CHUNK
+// ==========================================
+
+async function transcribe(chunk, language, log) {
+  const started = Date.now();
+
+  const form = new FormData();
+
+  form.append(
+    "file",
+    new Blob([createWav(chunk.pcm)], {
+      type: "audio/wav",
+    }),
+    `chunk-${chunk.id}.wav`
+  );
+
+  form.append(
+    "model",
+    process.env.SARVAM_AUDIO_MODEL || "saaras:v4"
+  );
+
+  form.append("language_code", language);
+  form.append("mode", "verbatim");
+  form.append("timestamp_granularity", "word");
+
+  log(
+    `Chunk ${chunk.id} started (${chunk.start}s)`
+  );
+
+  const response = await fetch(
+    "https://api.sarvam.ai/speech-to-text",
+    {
+      method: "POST",
+
+      headers: {
+        "api-subscription-key":
+          process.env.SARVAM_API_KEY,
+      },
+
+      body: form,
+
+      signal: AbortSignal.timeout(60000),
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      `${response.status}: ${JSON.stringify(data)}`
+    );
+  }
+
+  const chunkDuration =
+    chunk.pcm.length / (SAMPLE_RATE * 2);
+
+  const words = (data.words || [])
+    .filter(word =>
+      typeof word.text === "string" &&
+      Number.isFinite(word.start) &&
+      Number.isFinite(word.end) &&
+      word.start >= 0 &&
+      word.end > word.start &&
+      word.start < chunkDuration &&
+      word.end <= chunkDuration + 0.1
+    )
+    .map(word => ({
+      text: word.text,
+
+      start: Number(
+        (word.start + chunk.start).toFixed(3)
+      ),
+
+      end: Number(
+        (
+          Math.min(word.end, chunkDuration) +
+          chunk.start
+        ).toFixed(3)
+      ),
+    }));
+
+  log(
+    `Chunk ${chunk.id} DONE | ` +
+    `${words.length} words | ` +
+    `${((Date.now() - started) / 1000).toFixed(2)}s`
+  );
+
+  return {
+    id: chunk.id,
+    start: chunk.start,
+    transcript: data.transcript,
+    words,
+  };
+}
+
+// ==========================================
+// MAIN AUDIO TRANSCRIPTION SERVICE
+// ==========================================
+
+export async function transcribeVideoAudio({
+  videoId,
+  language,
+  duration: expectedDuration,
+}) {
+
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId || "")) {
+    throw new Error("Invalid video ID");
+  }
+
+  if (!language) {
+    throw new Error("Missing transcription language");
+  }
+
+  if (
+    !Number.isFinite(expectedDuration) ||
+    expectedDuration <= 0 ||
+    expectedDuration > 600
+  ) {
+    throw new Error(
+      "Unsupported video duration (max 600s)"
+    );
+  }
+
+  if (!process.env.SARVAM_API_KEY) {
+    throw new Error("Missing Sarvam API key");
+  }
+
+  const URL =
+    `https://www.youtube.com/watch?v=${videoId}`;
+
+  const started = Date.now();
+
+  const log = message => {
+    console.log(
+      `[Sarvam | ${videoId} | ` +
+      `${((Date.now() - started) / 1000).toFixed(2)}s] ` +
+      message
+    );
+  };
+
+  // ========================================
+  // 1. EXTRACT AUTHORIZED AUDIO
+  // ========================================
+
+  log("Extracting audio");
+
+  const audio = await run("yt-dlp", [
+    "--js-runtimes", "node",
+    "-f", "bestaudio",
+    "--no-playlist",
+    "--max-filesize", "64M",
+    "--no-progress",
+    "-o", "-",
+    URL,
+  ]);
+
+  log(
+    `Audio extracted: ` +
+    `${(audio.length / 1048576).toFixed(2)} MB`
+  );
+
+  // ========================================
+  // 2. DECODE USING FFMPEG
+  // ========================================
+
+  const pcm = await run("ffmpeg", [
+    "-hide_banner",
+    "-loglevel", "error",
+    "-i", "pipe:0",
+    "-vn",
+    "-ac", "1",
+    "-ar", String(SAMPLE_RATE),
+    "-f", "s16le",
+    "pipe:1",
+  ], audio);
+
+  const duration =
+    pcm.length / (SAMPLE_RATE * 2);
+
+  log(`Audio duration: ${duration.toFixed(2)}s`);
+
+  if (
+    duration <= 0 ||
+    duration > 600 ||
+    Math.abs(duration - expectedDuration) > 3
+  ) {
+    throw new Error("Audio duration mismatch");
+  }
+
+  // ========================================
+  // 3. CREATE 29-SECOND CHUNKS
+  // ========================================
+
+  const bytesPerChunk =
+    CHUNK_DURATION * SAMPLE_RATE * 2;
+
+  const chunks = [];
+
+  for (
+    let offset = 0;
+    offset < pcm.length;
+    offset += bytesPerChunk
+  ) {
+    chunks.push({
+      id: chunks.length,
+
+      start: offset / (SAMPLE_RATE * 2),
+
+      pcm: pcm.subarray(
+        offset,
+        offset + bytesPerChunk
+      ),
+    });
+  }
+
+  log(`Total chunks: ${chunks.length}`);
+
+  // ========================================
+  // 4. PARALLEL TRANSCRIPTION
+  // ========================================
+
+  const results = [];
+  const failed = [];
+
+  for (
+    let i = 0;
+    i < chunks.length;
+    i += CONCURRENCY
+  ) {
+
+    const group = chunks.slice(
+      i,
+      i + CONCURRENCY
+    );
+
+    const settled = await Promise.allSettled(
+      group.map(chunk =>
+        transcribe(chunk, language, log)
+      )
+    );
+
+    settled.forEach((result, index) => {
+
+      if (result.status === "fulfilled") {
+
+        results.push(result.value);
+
+      } else {
+
+        failed.push(group[index].id);
+
+        console.error(
+          `[Chunk ${group[index].id} FAILED]`,
+          result.reason.message
+        );
+
+      }
+
+    });
+  }
+
+  // ========================================
+  // 5. MERGE VIDEO-RELATIVE TIMESTAMPS
+  // ========================================
+
+  const words = results
+    .flatMap(result => result.words)
+    .sort((a, b) => a.start - b.start);
+
+  if (!words.length) {
+    throw new Error("No recognized words");
+  }
+
+  log(
+    `Total words: ${words.length} | ` +
+    `Failed chunks: ${failed.length}`
+  );
+
+  return {
+    videoUrl: URL,
+    language,
+    duration,
+    totalChunks: chunks.length,
+    successfulChunks: results.length,
+    failedChunks: failed,
+    totalWords: words.length,
+    chunks: results,
+    words,
+  };
+}

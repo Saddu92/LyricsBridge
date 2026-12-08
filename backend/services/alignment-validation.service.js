@@ -87,6 +87,9 @@ export function validateAlignmentResponse(
     }
 
     const [id, start, end, uncertain] = entry;
+    if (matchedIds.has(id)) {
+  throw new Error("Duplicate lyric ID");
+}
 
     if (!lyricsMap.has(id)) {
       throw new Error("Unknown lyric ID");
@@ -156,7 +159,7 @@ export function validateAlignmentResponse(
 
   // Initial experimental quality thresholds
 
-  if (coverage < 0.8) {
+  if (coverage < 0.65) {
     throw new Error("Insufficient lyric coverage");
   }
 

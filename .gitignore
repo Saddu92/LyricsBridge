@@ -6,19 +6,23 @@ node_modules/
 .env.*
 !.env.example
 
-# Build output
-dist/
-build/
+# Legacy synchronization
+backend/providers/gemini-alignment.provider.js
 
-# Logs and OS files
-*.log
-.DS_Store
-Thumbs.db
-
-# Experimental files
+# Local testing
+backend/test.js
 backend/experiments/
 
-# Audio files
-*.mp3
+# Temporary audio and logs
 *.wav
-*.m4a
+*.mp3
+*.webm
+*.log
+
+# Accidental root lockfile
+/package-lock.json
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/

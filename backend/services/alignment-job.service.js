@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 
-import { alignWithGemini } from
-  "../providers/gemini-alignment.provider.js";
+import { alignWithSarvam } from
+  "../providers/sarvam.alignment.provider.js";
 
 import {
   getCachedSync,
@@ -101,14 +101,13 @@ async function processJob(job) {
 
   try {
 
-    const result = await alignWithGemini(
-      job.input
-    );
+   const result = await alignWithSarvam(
+  job.input
+);
 
-    const cached = await saveCachedSync(
-      job.videoId,
-      result
-    );
+   const cached = result.quality.coverage >= 0.65
+  ? await saveCachedSync(job.videoId, result)
+  : false;
 
     job.result = result;
 
@@ -126,9 +125,11 @@ async function processJob(job) {
 
     job.error = "Alignment processing failed";
 
-    console.error(
-      `[Alignment Job] FAILED | ${job.videoId} | ${error.code || error.status || error.name} | ${((Date.now() - job.createdAt) / 1000).toFixed(2)}s`
-    );
+  console.error(
+  `[Alignment Job] FAILED | ${job.videoId} | ` +
+  `${error.message} | ` +
+  `${((Date.now() - job.createdAt) / 1000).toFixed(2)}s`
+);
 
   } finally {
 

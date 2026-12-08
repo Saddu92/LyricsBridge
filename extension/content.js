@@ -197,6 +197,7 @@ function validAlignedResult(result, info) {
   return (
 
     result?.videoId === info.videoId &&
+    result.provider === "sarvam" &&
 
     Math.abs(
       result.duration - info.duration
@@ -517,24 +518,36 @@ async function loadLyrics(info) {
     // STEP D: SIMPLE ALIGNMENT DECISION
     // ======================================
 
-    if (
+    // if (
 
-      provisional.length &&
+    //   provisional.length &&
 
-      !needsAlignment(track, info.duration)
+    //   !needsAlignment(track, info.duration)
 
-    ) {
+    // ) {
 
-      lyrics = provisional;
+    //   lyrics = provisional;
 
-      statusMessage = "";
+    //   statusMessage = "";
 
-      requestTranslation(info, version);
+    //   requestTranslation(info, version);
 
-      return;
+    //   return;
 
-    }
+    // }
 
+    const FORCE_SARVAM_SYNC = true;
+
+if (
+  !FORCE_SARVAM_SYNC &&
+  provisional.length &&
+  !needsAlignment(track, info.duration)
+) {
+  lyrics = [];
+  statusMessage = "";
+  requestTranslation(info, version);
+  return;
+}
 
     // ======================================
     // STEP E: PREPARE GEMINI ALIGNMENT
@@ -548,11 +561,9 @@ async function loadLyrics(info) {
     // Display available original lyrics
     // while Gemini processes the song
 
-    lyrics = provisional;
+   lyrics = [];
 
-    statusMessage = provisional.length
-      ? ""
-      : "Synchronizing lyrics...";
+statusMessage = "Synchronizing lyrics...";
 
     const alignmentStartTime = Date.now();
 
@@ -638,7 +649,12 @@ async function loadLyrics(info) {
       // STEP H: REPLACE OLD TIMESTAMPS
       // ====================================
 
-      lyrics = result.lyrics;
+    lyrics = result.lyrics;
+
+console.log(
+  "[Alignment] SUCCESS | SARVAM",
+  result.quality
+);
 
     } catch (error) {
 
@@ -651,7 +667,7 @@ async function loadLyrics(info) {
 
       // Gemini failed: retain available lyrics
 
-      lyrics = provisional;
+      lyrics = [];
 
     }
 
@@ -695,6 +711,11 @@ async function requestTranslation(info, version) {
 
   translationStatus = "loading";
 
+  // Preserve original synchronized lyrics
+  const synchronizedLyrics = lyrics.map(
+    line => ({ ...line })
+  );
+
   try {
 
     const response =
@@ -702,101 +723,85 @@ async function requestTranslation(info, version) {
 
         type: "TRANSLATE_LYRICS",
 
-        lyrics
+        lyrics: synchronizedLyrics
 
       });
 
-
-    // Ignore previous song responses
-
+    // Ignore outdated song responses
     if (!isCurrentSong(info, version)) {
-
       return;
-
     }
 
     if (!response?.success) {
-
       throw new Error(
-
-        response?.error ||
-        "Translation failed"
-
+        response?.error || "Translation failed"
       );
-
     }
 
     const translated = response.lyrics;
 
-
-    // Validate translated response
-
+    // Validate translated content
     const valid =
-
       Array.isArray(translated) &&
-
-      translated.length === lyrics.length &&
-
+      translated.length === synchronizedLyrics.length &&
       translated.every((line, index) =>
-
-        line.start === lyrics[index].start &&
-
-        line.end === lyrics[index].end &&
-
-        line.text === lyrics[index].text &&
-
+        line.text === synchronizedLyrics[index].text &&
         typeof line.translation === "string" &&
-
         typeof line.transliteration === "string"
-
       );
 
     if (!valid) {
-
-      throw new Error(
-        "Invalid translation response"
-      );
-
+      throw new Error("Invalid translation response");
     }
 
-    lyrics = translated;
+    // Update ONLY translation and transliteration
+    // Never replace Sarvam timestamps
 
-    translationStatus = "success";
+    lyrics = synchronizedLyrics.map(
+      (line, index) => ({
+
+        ...line,
+
+        translation:
+          translated[index].translation,
+
+        transliteration:
+          translated[index].transliteration
+
+      })
+    );
 
     translationProvider = response.provider;
 
-    const processingTime =
-      Date.now() - startTime;
+    translationStatus =
+      response.provider === "none"
+        ? "unavailable"
+        : "success";
 
+    console.log(
+      "[Translation] COMPLETE |",
+      translationProvider,
+      "| Time:",
+      Date.now() - startTime,
+      "ms"
+    );
 
-    // Handle unavailable translation
-
-    if (translationProvider === "none") {
-
-      translationStatus = "unavailable";
-
-      console.warn(
-        `[Translation] UNAVAILABLE | ${processingTime}ms`
-      );
-
-    }
+    console.log(
+      "[Sync] Original Sarvam timestamps preserved"
+    );
 
   } catch (error) {
 
     if (!isCurrentSong(info, version)) {
-
       return;
-
     }
 
     translationStatus = "failed";
 
     console.error(
-      `[Translation] FAILED | ${error.message} | ${Date.now() - startTime}ms`
+      "[Translation] FAILED:",
+      error.message
     );
-
-
-    // Original lyrics remain available
 
   }
 
@@ -968,6 +973,12 @@ function syncLyrics() {
   // Find current lyric
 
   const currentTime = video.currentTime;
+  if (!window.lbDebugLogged && lyrics.length) {
+  window.lbDebugLogged = true;
+
+  console.log("[DEBUG] Actual playback lyrics");
+  console.table(lyrics.slice(0, 10));
+}
 
   const currentLyric = lyrics.find(
 
@@ -1183,4 +1194,4 @@ const monitoringInterval = setInterval(() => {
 
   }
 
-}, 200);
+}, 50);

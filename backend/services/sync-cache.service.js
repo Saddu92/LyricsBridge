@@ -4,7 +4,7 @@ import redis from "../config/redis.js";
 // CACHE CONFIGURATION
 // ==========================================
 
-const SYNC_CACHE_VERSION = "v1";
+const SYNC_CACHE_VERSION = "v2-sarvam";
 
 const SYNC_CACHE_TTL = 30 * 24 * 60 * 60;
 
@@ -103,7 +103,7 @@ function isValidSyncCache(data, videoId) {
 
     data.videoId === videoId &&
 
-    data.provider === "gemini" &&
+    data.provider === "sarvam" &&
 
     isValidSyncedLyrics(
       data.lyrics,
@@ -184,8 +184,13 @@ export async function saveCachedSync(
     duration: result.duration,
 
     lyrics: result.lyrics,
+    quality: result.quality,
 
-    createdAt: Date.now()
+processingTime: result.processingTime,
+
+createdAt: Date.now()
+
+  
 
   };
 
