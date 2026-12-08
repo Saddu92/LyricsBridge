@@ -9,10 +9,10 @@
   ],
 
   "host_permissions": [
-    "https://lrclib.net/*",
-    "http://127.0.0.1:5000/*",
-    "https://lyricsbridge.onrender.com/"
-  ],
+  "https://lrclib.net/*",
+  "http://127.0.0.1:5000/*",
+  "https://lyricsbridge.onrender.com/*"
+],
 
   "action": {
     "default_title": "LyricBridge",

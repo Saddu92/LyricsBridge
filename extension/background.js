@@ -1,4 +1,4 @@
-const BACKEND_URL =" https://lyricsbridge.onrender.com/";
+const BACKEND_URL = "https://lyricsbridge.onrender.com";
 
 
 // ==========================================
