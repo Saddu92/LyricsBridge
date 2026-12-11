@@ -101,7 +101,6 @@ function parseLRC(lrc, duration) {
 // ==========================================
 // 3. GENERATE LRCLIB SEARCH QUERIES
 // ==========================================
-
 function generateSearchQueries(title) {
 
   const queries = new Set();
@@ -110,17 +109,25 @@ function generateSearchQueries(title) {
     .replace(/ - YouTube$/i, "")
     .trim();
 
-  const mainTitle = rawTitle
-    .split(/[|｜]/)[0]
-    .trim();
+  const parts = rawTitle
+    .split(/[|｜]|\s+[-–—]\s+/)
+    .map(part => part.trim())
+    .filter(Boolean);
 
+  function clean(value) {
+    return value
+      .replace(
+        /\b(?:official|full|video|audio|lyrical|lyrics|lyric|song|hd|4k|teaser|promo)\b/gi,
+        " "
+      )
+      .replace(/[()[\]]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
 
   function addQuery(value) {
 
-    const query = value
-      .replace(/\s+/g, " ")
-      .replace(/^[-–—:\s]+|[-–—:\s]+$/g, "")
-      .trim();
+    const query = clean(value);
 
     if (query.length >= 3) {
       queries.add(query);
@@ -128,55 +135,57 @@ function generateSearchQueries(title) {
 
   }
 
-
-  function extractSongName(value) {
-
-    return value
-
+  const songName = clean(
+    (parts[0] || rawTitle)
       .replace(/\([^)]*\)/g, "")
-
       .replace(/\[[^\]]*\]/g, "")
+  );
 
-      .split(
-        /\b(?:music\s+video|music\s+song|full\s+song|full\s+video|official|full|lyrical|lyrics|lyric|video|audio|teaser|promo|trailer|4k|hd)\b/i
-      )[0]
+  // Search with movie, album or artist context
+  for (const part of parts.slice(1, 5)) {
 
-      .replace(
-        /\b(Tamil|Telugu|Malayalam|Kannada|Hindi)\b/gi,
-        ""
-      )
+    const context = clean(part);
 
-      .replace(
-        /\b(?:music|song|version)\s*$/gi,
-        ""
-      )
-
-      .replace(/[-–—:\s]+$/g, "")
-
-      .replace(/\s+/g, " ")
-
-      .trim();
+    if (
+      context &&
+      context.length <= 60 &&
+      context.toLowerCase() !== songName.toLowerCase()
+    ) {
+      addQuery(`${songName} ${context}`);
+    }
 
   }
 
+  // Extract context inside brackets
+  const bracketMatches = [
+    ...rawTitle.matchAll(/\(([^)]+)\)|\[([^\]]+)\]/g)
+  ];
 
-  const parts = mainTitle.split(/\s+[-–—]\s+/);
+  for (const match of bracketMatches.slice(0, 3)) {
 
-  for (const part of parts) {
+    const context = clean(match[1] || match[2]);
 
-    addQuery(extractSongName(part));
+    if (context) {
+      addQuery(`${songName} ${context}`);
+    }
 
   }
 
-  addQuery(extractSongName(mainTitle));
+  // Always preserve normal song search
+  addQuery(songName);
 
   addQuery(cleanSongTitle(rawTitle));
 
-  addQuery(mainTitle);
+  // Preserve movie-first title compatibility
+  for (const part of parts.slice(1, 4)) {
+    addQuery(part);
+  }
 
-  const result = [...queries].slice(0, 6);
+  const result = [...queries].slice(0, 10);
+
+  console.log("[LRCLIB] Generated queries:", result);
+
   return result;
-
 }
 
 
@@ -288,6 +297,38 @@ function normalizeTrackName(text = "") {
     .replace(/[^\p{L}\p{N}]/gu, "");
 
 }
+function getTrackContextScore(track, videoTitle) {
+
+  const title = normalizeTrackName(videoTitle);
+
+  let score = 0;
+
+  const album = normalizeTrackName(
+    track.albumName || ""
+  );
+
+  if (
+    album.length >= 3 &&
+    title.includes(album)
+  ) {
+    score += 60;
+  }
+
+  const artists = (track.artistName || "")
+    .split(/,|&|\bfeat\.?\b/i)
+    .map(name => normalizeTrackName(name))
+    .filter(name => name.length >= 3);
+
+  for (const artist of artists) {
+
+    if (title.includes(artist)) {
+      score += 25;
+    }
+
+  }
+
+  return Math.min(score, 110);
+}
 
 
 function selectIntelligentTrack(
@@ -298,8 +339,12 @@ function selectIntelligentTrack(
   returnDetails = false
 ) {
 
-  const normalizedQuery =
-    normalizeTrackName(query);
+const normalizedQuery =
+  normalizeTrackName(query);
+
+const primarySongName = normalizeTrackName(
+  cleanSongTitle(videoTitle || query)
+);
 
   const expectedLanguage =
     detectExpectedLanguage(videoTitle);
@@ -322,31 +367,35 @@ function selectIntelligentTrack(
       // 1. SONG TITLE MATCHING
       // ====================================
 
-      let titleScore = 0;
+   let titleScore = 0;
 
-      if (
-        normalizedQuery &&
-        trackName === normalizedQuery
-      ) {
+if (
+  trackName === normalizedQuery ||
+  trackName === primarySongName
+) {
 
-        titleScore = 100;
+  titleScore = 100;
 
-      } else if (
+} else if (
 
-        trackName.length >= 5 &&
-        normalizedQuery.length >= 5 &&
+  trackName.length >= 5 &&
 
-        (
-          normalizedQuery.includes(trackName) ||
-          trackName.includes(normalizedQuery)
-        )
+  (
+    normalizedQuery.includes(trackName) ||
+    trackName.includes(normalizedQuery) ||
+    primarySongName.includes(trackName)
+  )
 
-      ) {
+) {
 
-        titleScore = 75;
+  titleScore = 75;
 
-      }
+}
 
+const contextScore = getTrackContextScore(
+  track,
+  videoTitle
+);
       // ====================================
       // 2. DURATION DIFFERENCE
       // ====================================
@@ -418,25 +467,30 @@ function selectIntelligentTrack(
       // 5. FINAL CANDIDATE
       // ====================================
 
-      return {
+     return {
 
-        track,
+  track,
 
-        difference,
+  difference,
 
-        titleScore,
+  titleScore,
 
-        languageMismatch,
+  contextScore,
 
-        detectedLanguage,
+  languageMismatch,
 
-        hasSyncedLyrics,
+  detectedLanguage,
 
-        directSync,
+  hasSyncedLyrics,
 
-        score: titleScore + languageScore
+  directSync,
 
-      };
+  score:
+    titleScore +
+    languageScore +
+    contextScore
+
+};
 
     });
 
@@ -509,51 +563,32 @@ function selectIntelligentTrack(
 }
 function compareLyricsCandidates(a, b) {
 
-  // ======================================
-  // 1. STRONGER SONG IDENTITY
-  // ======================================
-
-  if (a.titleScore !== b.titleScore) {
-
-    return b.titleScore - a.titleScore;
-
+  // 1. Movie, album and artist context
+  if (a.contextScore !== b.contextScore) {
+    return b.contextScore - a.contextScore;
   }
 
-  // ======================================
-  // 2. VALID EXISTING SYNCHRONIZATION
-  // ======================================
+  // 2. Stronger song title match
+  if (a.titleScore !== b.titleScore) {
+    return b.titleScore - a.titleScore;
+  }
 
+  // 3. Prefer valid existing synchronization
   if (a.directSync !== b.directSync) {
-
     return Number(b.directSync) -
            Number(a.directSync);
-
   }
 
-  // ======================================
-  // 3. NEAREST DURATION
-  // ======================================
-
+  // 4. Nearest duration
   if (a.difference !== b.difference) {
-
     return a.difference - b.difference;
-
   }
 
-  // ======================================
-  // 4. PREFER SYNCED ON EQUAL DURATION
-  // ======================================
-
+  // 5. Prefer synced lyrics on equal duration
   if (a.hasSyncedLyrics !== b.hasSyncedLyrics) {
-
     return Number(b.hasSyncedLyrics) -
            Number(a.hasSyncedLyrics);
-
   }
-
-  // ======================================
-  // 5. FINAL LANGUAGE / METADATA SCORE
-  // ======================================
 
   return b.score - a.score;
 }

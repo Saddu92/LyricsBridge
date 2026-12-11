@@ -622,15 +622,17 @@ statusMessage = "Synchronizing lyrics...";
               title: info.title,
 
               artist: track.artistName || "",
-
-              language:
-                detectLyricsLanguage(
-
-                  reference
-                    .map(line => line.text)
-                    .join(" ")
-
-                ) || "unknown"
+language:
+  detectLyricsLanguage(
+    reference
+      .map(line => line.text)
+      .join(" ")
+  ) ||
+  detectExpectedLanguage(info.title) ||
+  detectExpectedLanguage(
+    `${track.trackName || ""} ${track.albumName || ""}`
+  ) ||
+  "unknown"
 
             }
 
