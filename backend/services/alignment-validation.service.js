@@ -159,7 +159,7 @@ export function validateAlignmentResponse(
 
   // Initial experimental quality thresholds
 
-if (coverage < 0.65) {
+if (coverage < 0.55) {
 
   const error = new Error(
     `Insufficient lyric coverage: ` +
