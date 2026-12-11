@@ -11,6 +11,11 @@
     validateAlignmentResponse
   } from "../services/alignment-validation.service.js";
 
+  import {
+  getCachedTranscription,
+  saveCachedTranscription
+} from "../services/transcription-cache.service.js";
+
   // ==========================================
   // LANGUAGE RESOLUTION
   // ==========================================
@@ -106,25 +111,66 @@
     // 2. TRANSCRIBE VIDEO AUDIO
     // ========================================
 
-    const transcription = await transcribeVideoAudio({
-      videoId,
-      language,
-      duration,
-    });
+   // ========================================
+// 2. CACHE-FIRST AUDIO TRANSCRIPTION
+// ========================================
 
-    console.log(
-      `[Alignment] TRANSCRIPTION DONE | ` +
-      `${transcription.totalWords} words | ` +
-      `${transcription.successfulChunks}/${transcription.totalChunks} chunks`
+let transcription = await getCachedTranscription({
+  videoId,
+  language,
+  model,
+  duration
+});
+
+const transcriptionCacheHit =
+  Boolean(transcription);
+
+if (!transcription) {
+
+  console.log(
+    `[Alignment] Fresh transcription required | ${videoId}`
+  );
+
+  transcription = await transcribeVideoAudio({
+    videoId,
+    language,
+    duration
+  });
+
+  // Reject incomplete transcription
+
+  if (transcription.failedChunks.length > 0) {
+
+    throw new Error(
+      "One or more transcription chunks failed"
     );
 
-    // Do not cache incomplete transcription jobs
+  }
 
-    if (transcription.failedChunks.length > 0) {
-      throw new Error(
-        "One or more transcription chunks failed"
-      );
-    }
+  // Save BEFORE running DP alignment
+
+  await saveCachedTranscription({
+    videoId,
+    language,
+    model,
+    duration,
+    transcription
+  });
+
+} else {
+
+  console.log(
+    "[Alignment] Audio extraction and Sarvam skipped"
+  );
+
+}
+
+console.log(
+  `[Alignment] TRANSCRIPTION READY | ` +
+  `${transcription.totalWords} words | ` +
+  `${transcription.successfulChunks}/${transcription.totalChunks} chunks | ` +
+  `Cache: ${transcriptionCacheHit ? "HIT" : "MISS"}`
+);
 
     // ========================================
     // 3. RUN TESTED V5 ALIGNMENT ENGINE
