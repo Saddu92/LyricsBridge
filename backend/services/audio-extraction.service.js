@@ -312,7 +312,13 @@ log("Extracting audio");
 const proxyUrl = process.env.PROXY_URL?.trim();
 
 const proxyArgs = proxyUrl
-  ? ["--proxy", proxyUrl]
+  ? [
+      "--proxy",
+      proxyUrl,
+      ...(new URL(proxyUrl).hostname === "proxy.scrapeops.io"
+        ? ["--no-check-certificates"]
+        : [])
+    ]
   : [];
 
 log(`Network mode: ${proxyUrl ? "Proxy" : "Direct"}`);
