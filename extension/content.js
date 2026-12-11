@@ -405,89 +405,81 @@ async function loadLyrics(info) {
     if (!current()) return;
 
 
-    // ======================================
-    // STEP B: SEARCH LRCLIB
-    // ======================================
+ // ======================================
+// STEP B: SEARCH LRCLIB
+// ======================================
 
-    statusMessage = "Searching for lyrics...";
+statusMessage = "Searching for lyrics...";
 
-    let bestTrack = null;
+let bestCandidate = null;
 
-    let plainTrack = null;
+const queries = generateSearchQueries(
+  info.title
+);
 
-    const queries = generateSearchQueries(
-      info.title
-    );
+for (const query of queries) {
 
-    for (const query of queries) {
+  if (!current()) return;
 
-      if (!current()) return;
+  const response =
+    await chrome.runtime.sendMessage({
+      type: "SEARCH_LYRICS",
+      query
+    });
 
-      const response =
-        await chrome.runtime.sendMessage({
+  if (!current()) return;
 
-          type: "SEARCH_LYRICS",
+  if (
+    !response?.success ||
+    !Array.isArray(response.results)
+  ) {
+    continue;
+  }
 
-          query
+  const candidate = selectIntelligentTrack(
+    response.results,
+    query,
+    info.duration,
+    info.title,
+    true
+  );
 
-        });
+  if (!candidate) continue;
 
-      if (!current()) return;
+  // Compare candidates across search queries
+  if (
+    !bestCandidate ||
+    compareLyricsCandidates(
+      candidate,
+      bestCandidate
+    ) < 0
+  ) {
+    bestCandidate = candidate;
+  }
 
-      if (
+  console.log("[LRCLIB] Candidate", {
+    query,
+    track: candidate.track.trackName,
+    duration: candidate.track.duration,
+    difference: candidate.difference,
+    directSync: candidate.directSync,
+    score: candidate.score
+  });
+}
 
-        !response?.success ||
+const track = bestCandidate?.track || null;
 
-        !Array.isArray(response.results)
-
-      ) {
-
-        continue;
-
-      }
-
-      const track = selectIntelligentTrack(
-
-        response.results,
-
-        query,
-
-        info.duration,
-
-        info.title
-
-      );
-      if (!track) continue;
-
-
-      // Prefer synced lyrics
-
-      if (track.syncedLyrics?.trim()) {
-
-        bestTrack = track;
-
-        break;
-
-      }
+if (bestCandidate) {
+  console.log("[LRCLIB] BEST TRACK", {
+    track: track.trackName,
+    videoDuration: info.duration,
+    lyricsDuration: track.duration,
+    difference: bestCandidate.difference,
+    directSync: bestCandidate.directSync
+  });
+}
 
 
-      // Keep plain lyrics as fallback
-
-      if (
-
-        track.plainLyrics?.trim() &&
-
-        !plainTrack
-
-      ) {
-
-        plainTrack = track;
-
-      }
-
-    }
-
-    const track = bestTrack || plainTrack;
 
 
     // No reference lyrics available
@@ -536,19 +528,50 @@ async function loadLyrics(info) {
 
     // }
 
-    const FORCE_SARVAM_SYNC = true;
+// ======================================
+// STEP D: ALIGNMENT DECISION
+// ======================================
+
+const FORCE_SARVAM_SYNC = false;
 
 if (
   !FORCE_SARVAM_SYNC &&
   provisional.length &&
   !needsAlignment(track, info.duration)
 ) {
-  lyrics = [];
+
+  lyrics = provisional;
+
   statusMessage = "";
+
+  console.log(
+    "[Sync] LRCLIB DIRECT | Sarvam skipped",
+    {
+      track: track.trackName,
+      difference: Math.abs(
+        track.duration - info.duration
+      ),
+      lines: lyrics.length
+    }
+  );
+
   requestTranslation(info, version);
+
   return;
 }
 
+console.log(
+  "[Sync] SARVAM REQUIRED",
+  {
+    track: track.trackName,
+    difference: Math.abs(
+      track.duration - info.duration
+    ),
+    hasSyncedLyrics: Boolean(
+      track.syncedLyrics?.trim()
+    )
+  }
+);
     // ======================================
     // STEP E: PREPARE GEMINI ALIGNMENT
     // ======================================

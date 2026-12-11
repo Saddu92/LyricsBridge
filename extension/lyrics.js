@@ -298,7 +298,8 @@ function selectIntelligentTrack(
   results,
   query,
   duration,
-  videoTitle = ""
+  videoTitle = "",
+  returnDetails = false
 ) {
 
   const normalizedQuery =
@@ -449,36 +450,55 @@ else if (
 
 
 
-const validCandidates = candidates
+  const validCandidates = candidates
+    .filter(item =>
+      !item.languageMismatch &&
+      item.titleScore >= 75 &&
+      item.difference <= 30
+    )
+    .map(item => ({
+      ...item,
 
-  .filter(item =>
+      directSync: !needsAlignment(
+        item.track,
+        duration
+      )
+    }))
+    .sort(compareLyricsCandidates);
 
-    !item.languageMismatch &&
+  const selected = validCandidates[0];
 
-    item.titleScore >= 75 &&
+  if (!selected) {
+    return null;
+  }
 
-    item.difference <= 30
+  return returnDetails
+    ? selected
+    : selected.track;
+}
 
-  )
+function compareLyricsCandidates(a, b) {
 
-  .sort((a, b) =>
+  // Priority 1: Valid existing synchronized lyrics
+  if (a.directSync !== b.directSync) {
+    return Number(b.directSync) -
+           Number(a.directSync);
+  }
 
+  // Priority 2: Closest duration for valid synced lyrics
+  if (a.directSync && b.directSync) {
+    return (
+      a.difference - b.difference ||
+      b.score - a.score
+    );
+  }
+
+  // Priority 3: Best reference for Sarvam alignment
+  return (
     b.score - a.score ||
-
     a.difference - b.difference
-
   );
-
-const selected = validCandidates[0];
-
-if (!selected) {
-  return null;
 }
-
-return selected.track;
-}
-
-
 
 
 // ==========================================
