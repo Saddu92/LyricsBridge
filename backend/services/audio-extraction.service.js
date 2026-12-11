@@ -248,6 +248,7 @@ export async function transcribeVideoAudio({
   videoId,
   language,
   duration: expectedDuration,
+  proxy = process.env.PROXY_URL,
 }) {
 
   if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId || "")) {
@@ -289,22 +290,43 @@ export async function transcribeVideoAudio({
   // 1. EXTRACT AUTHORIZED AUDIO
   // ========================================
 
-  log("Extracting audio");
+  // log("Extracting audio");
 
-  const audio = await run("yt-dlp", [
-    "--js-runtimes", "node",
-    "-f", "bestaudio",
-    "--no-playlist",
-    "--max-filesize", "64M",
-    "--no-progress",
-    "-o", "-",
-    URL,
-  ]);
+  // const audio = await run("yt-dlp", [
+  //   "--js-runtimes", "node",
+  //   "-f", "bestaudio",
+  //   "--no-playlist",
+  //   "--max-filesize", "64M",
+  //   "--no-progress",
+  //   "-o", "-",
+  //   URL,
+  // ]);
 
-  log(
-    `Audio extracted: ` +
-    `${(audio.length / 1048576).toFixed(2)} MB`
-  );
+  // log(
+  //   `Audio extracted: ` +
+  //   `${(audio.length / 1048576).toFixed(2)} MB`
+  // );
+
+log("Extracting audio");
+
+const proxyUrl = process.env.PROXY_URL?.trim();
+
+const proxyArgs = proxyUrl
+  ? ["--proxy", proxyUrl]
+  : [];
+
+log(`Network mode: ${proxyUrl ? "Proxy" : "Direct"}`);
+
+const audio = await run("yt-dlp", [
+  ...proxyArgs,
+  "--js-runtimes", "node",
+  "-f", "bestaudio",
+  "--no-playlist",
+  "--max-filesize", "64M",
+  "--no-progress",
+  "-o", "-",
+  URL,
+]);
 
   // ========================================
   // 2. DECODE USING FFMPEG
