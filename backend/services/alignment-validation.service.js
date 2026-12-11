@@ -159,9 +159,18 @@ export function validateAlignmentResponse(
 
   // Initial experimental quality thresholds
 
-  if (coverage < 0.65) {
-    throw new Error("Insufficient lyric coverage");
-  }
+if (coverage < 0.65) {
+
+  const error = new Error(
+    `Insufficient lyric coverage: ` +
+    `${matchedIds.size}/${referenceLyrics.length} lines ` +
+    `(${(coverage * 100).toFixed(2)}%, required 65%)`
+  );
+
+  error.code = "LOW_ALIGNMENT_COVERAGE";
+
+  throw error;
+}
 
   if (uncertainRatio > 0.2) {
     throw new Error("Too many uncertain lyrics");

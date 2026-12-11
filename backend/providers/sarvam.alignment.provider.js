@@ -1,234 +1,239 @@
-import {
-  transcribeVideoAudio
-} from "../services/audio-extraction.service.js";
+  import {
+    transcribeVideoAudio
+  } from "../services/audio-extraction.service.js";
 
-import {
-  alignReferenceLyrics
-} from "../services/lyrics-alignment.service.js";
+  import {
+    alignReferenceLyrics
+  } from "../services/lyrics-alignment.service.js";
 
-import {
-  validateAlignmentInput,
-  validateAlignmentResponse
-} from "../services/alignment-validation.service.js";
+  import {
+    validateAlignmentInput,
+    validateAlignmentResponse
+  } from "../services/alignment-validation.service.js";
 
-// ==========================================
-// LANGUAGE RESOLUTION
-// ==========================================
+  // ==========================================
+  // LANGUAGE RESOLUTION
+  // ==========================================
 
-function resolveLanguage(language) {
-  const value = String(language || "")
-    .trim()
-    .toLowerCase();
+  function resolveLanguage(language) {
+    const value = String(language || "")
+      .trim()
+      .toLowerCase();
 
-  const languages = {
-    malayalam: "ml-IN",
-    ml: "ml-IN",
-    "ml-in": "ml-IN",
+    const languages = {
+      malayalam: "ml-IN",
+      ml: "ml-IN",
+      "ml-in": "ml-IN",
 
-    telugu: "te-IN",
-    te: "te-IN",
-    "te-in": "te-IN",
+      telugu: "te-IN",
+      te: "te-IN",
+      "te-in": "te-IN",
 
-    tamil: "ta-IN",
-    ta: "ta-IN",
-    "ta-in": "ta-IN",
+      tamil: "ta-IN",
+      ta: "ta-IN",
+      "ta-in": "ta-IN",
 
-    hindi: "hi-IN",
-    hi: "hi-IN",
-    "hi-in": "hi-IN",
+      hindi: "hi-IN",
+      hi: "hi-IN",
+      "hi-in": "hi-IN",
 
-    kannada: "kn-IN",
-    kn: "kn-IN",
-    "kn-in": "kn-IN",
+      kannada: "kn-IN",
+      kn: "kn-IN",
+      "kn-in": "kn-IN",
 
-    english: "en-IN",
-    en: "en-IN",
-    "en-in": "en-IN",
+      english: "en-IN",
+      en: "en-IN",
+      "en-in": "en-IN",
 
-    marathi: "mr-IN",
-    mr: "mr-IN",
-    "mr-in": "mr-IN",
-  };
+      marathi: "mr-IN",
+      mr: "mr-IN",
+      "mr-in": "mr-IN",
 
-  return languages[value] || "unknown";
-}
+      devanagari: "unknown",
+    };
 
-// ==========================================
-// MAIN SARVAM ALIGNMENT PROVIDER
-// ==========================================
-
-export async function alignWithSarvam(input) {
-  validateAlignmentInput(input);
-
-  const {
-    videoId,
-    duration,
-    lyrics,
-    metadata = {},
-  } = input;
-
-  const started = Date.now();
-
-  const language = resolveLanguage(
-    metadata.language
-  );
-
-  const model =
-    process.env.SARVAM_AUDIO_MODEL ||
-    "saaras:v4";
-
-  console.log(
-    `[Alignment] START | Sarvam | ${videoId}`
-  );
-
-  console.log(
-    `[Alignment] Language: ${language}`
-  );
-
-  // ========================================
-  // 1. PREPARE REFERENCE LYRICS
-  // ========================================
-
-  const referenceLyrics = lyrics.map(
-    (line, id) => ({
-      id,
-      text: line.text.trim(),
-      originalTime:
-        line.start ??
-        line.originalTime ??
-        null,
-    })
-  );
-
-  // ========================================
-  // 2. TRANSCRIBE VIDEO AUDIO
-  // ========================================
-
-  const transcription = await transcribeVideoAudio({
-    videoId,
-    language,
-    duration,
-  });
-
-  console.log(
-    `[Alignment] TRANSCRIPTION DONE | ` +
-    `${transcription.totalWords} words | ` +
-    `${transcription.successfulChunks}/${transcription.totalChunks} chunks`
-  );
-
-  // Do not cache incomplete transcription jobs
-
-  if (transcription.failedChunks.length > 0) {
-    throw new Error(
-      "One or more transcription chunks failed"
-    );
+    return languages[value] || "unknown";
   }
 
-  // ========================================
-  // 3. RUN TESTED V5 ALIGNMENT ENGINE
-  // ========================================
+  // ==========================================
+  // MAIN SARVAM ALIGNMENT PROVIDER
+  // ==========================================
 
-  const alignment = alignReferenceLyrics(
-    referenceLyrics,
-    transcription.words,
-    duration
-  );
+  export async function alignWithSarvam(input) {
+    validateAlignmentInput(input);
 
-  console.log(
-    `[Alignment] DP DONE | ` +
-    `${alignment.stats.processingTimeMs}ms`
-  );
+    const {
+      videoId,
+      duration,
+      lyrics,
+      metadata = {},
+    } = input;
 
-  console.log(
-    `[Alignment] Direct: ${alignment.stats.directMatches} | ` +
-    `Recovered: ${alignment.stats.recovered}`
-  );
+    const started = Date.now();
 
-  // ========================================
-  // 4. CONVERT TO EXISTING RESPONSE FORMAT
-  // ========================================
+    const language = resolveLanguage(
+      metadata.language
+    );
 
-  const response = {
-    a: alignment.lyrics
-      .filter(line =>
-        line.status !== "unmatched" &&
-        Number.isFinite(line.start) &&
-        Number.isFinite(line.end) &&
-        line.end > line.start
-      )
-      .map(line => [
-        line.id,
-        line.start,
-        line.end,
-        line.status === "recovered",
-      ]),
-  };
+    const model =
+      process.env.SARVAM_AUDIO_MODEL ||
+      "saaras:v4";
 
-  // ========================================
-  // 5. VALIDATE SYNCHRONIZATION
-  // ========================================
+    console.log(
+      `[Alignment] START | Sarvam | ${videoId}`
+    );
 
-  const validated = validateAlignmentResponse(
-    response,
-    referenceLyrics,
-    duration
-  );
+    console.log(
+      `[Alignment] Language: ${language}`
+    );
 
-  const processingTime =
-    Date.now() - started;
+    // ========================================
+    // 1. PREPARE REFERENCE LYRICS
+    // ========================================
 
-  const coverage =
-    (validated.quality.coverage * 100)
-      .toFixed(2);
+    const referenceLyrics = lyrics.map(
+      (line, id) => ({
+        id,
+        text: line.text.trim(),
+        originalTime:
+          line.start ??
+          line.originalTime ??
+          null,
+      })
+    );
 
-  console.log(
-    `[Alignment] SUCCESS | SARVAM | ` +
-    `${videoId} | ` +
-    `Coverage: ${coverage}% | ` +
-    `${(processingTime / 1000).toFixed(2)}s`
-  );
+    // ========================================
+    // 2. TRANSCRIBE VIDEO AUDIO
+    // ========================================
 
-  // ========================================
-  // 6. RETURN EXISTING API RESPONSE FORMAT
-  // ========================================
+    const transcription = await transcribeVideoAudio({
+      videoId,
+      language,
+      duration,
+    });
 
-  return {
-    videoId,
+    console.log(
+      `[Alignment] TRANSCRIPTION DONE | ` +
+      `${transcription.totalWords} words | ` +
+      `${transcription.successfulChunks}/${transcription.totalChunks} chunks`
+    );
 
-    provider: "sarvam",
+    // Do not cache incomplete transcription jobs
 
-    model,
+    if (transcription.failedChunks.length > 0) {
+      throw new Error(
+        "One or more transcription chunks failed"
+      );
+    }
 
-    title: metadata.title || "",
+    // ========================================
+    // 3. RUN TESTED V5 ALIGNMENT ENGINE
+    // ========================================
 
-    language,
+    const alignment = alignReferenceLyrics(
+      referenceLyrics,
+      transcription.words,
+      duration
+    );
 
-    duration,
+    console.log(
+      `[Alignment] DP DONE | ` +
+      `${alignment.stats.processingTimeMs}ms`
+    );
 
-    lyrics: validated.lyrics,
+ console.log(
+  `[Alignment] QUALITY | ${videoId} | ` +
+  `Reference: ${alignment.stats.totalLines} | ` +
+  `Direct: ${alignment.stats.directMatches} | ` +
+  `Recovered: ${alignment.stats.recovered} | ` +
+  `Coverage: ${(alignment.stats.coverage * 100).toFixed(2)}%`
+);
 
-    quality: {
-      ...validated.quality,
+    // ========================================
+    // 4. CONVERT TO EXISTING RESPONSE FORMAT
+    // ========================================
 
-      directMatches:
-        alignment.stats.directMatches,
+    const response = {
+      a: alignment.lyrics
+        .filter(line =>
+          line.status !== "unmatched" &&
+          Number.isFinite(line.start) &&
+          Number.isFinite(line.end) &&
+          line.end > line.start
+        )
+        .map(line => [
+          line.id,
+          line.start,
+          line.end,
+          line.status === "recovered",
+        ]),
+    };
 
-      recovered:
-        alignment.stats.recovered,
+    // ========================================
+    // 5. VALIDATE SYNCHRONIZATION
+    // ========================================
 
-      recognizedWords:
-        transcription.totalWords,
+    const validated = validateAlignmentResponse(
+      response,
+      referenceLyrics,
+      duration
+    );
 
-      successfulChunks:
-        transcription.successfulChunks,
+    const processingTime =
+      Date.now() - started;
 
-      totalChunks:
-        transcription.totalChunks,
+    const coverage =
+      (validated.quality.coverage * 100)
+        .toFixed(2);
 
-      alignmentTimeMs:
-        alignment.stats.processingTimeMs,
-    },
+    console.log(
+      `[Alignment] SUCCESS | SARVAM | ` +
+      `${videoId} | ` +
+      `Coverage: ${coverage}% | ` +
+      `${(processingTime / 1000).toFixed(2)}s`
+    );
 
-    processingTime,
-  };
-}
+    // ========================================
+    // 6. RETURN EXISTING API RESPONSE FORMAT
+    // ========================================
+
+    return {
+      videoId,
+
+      provider: "sarvam",
+
+      model,
+
+      title: metadata.title || "",
+
+      language,
+
+      duration,
+
+      lyrics: validated.lyrics,
+
+      quality: {
+        ...validated.quality,
+
+        directMatches:
+          alignment.stats.directMatches,
+
+        recovered:
+          alignment.stats.recovered,
+
+        recognizedWords:
+          transcription.totalWords,
+
+        successfulChunks:
+          transcription.successfulChunks,
+
+        totalChunks:
+          transcription.totalChunks,
+
+        alignmentTimeMs:
+          alignment.stats.processingTimeMs,
+      },
+
+      processingTime,
+    };
+  }

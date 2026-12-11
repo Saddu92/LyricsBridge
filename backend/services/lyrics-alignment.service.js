@@ -52,28 +52,39 @@ for (const a of "aeiou") {
 // ==========================================
 
 function normalize(text) {
-  text = text.normalize("NFC");
 
-  text = text.replace(/\([^)]*\)/g, "");
+  text = String(text || "")
+    .normalize("NFC");
+
+  // Remove brackets but preserve their content
+  text = text.replace(/[()[\]{}]/g, " ");
 
   const scripts = [
     [/\p{Script=Malayalam}+/gu, "malayalam"],
     [/\p{Script=Tamil}+/gu, "tamil"],
     [/\p{Script=Telugu}+/gu, "telugu"],
+    [/\p{Script=Kannada}+/gu, "kannada"],
     [/\p{Script=Devanagari}+/gu, "devanagari"],
   ];
 
   for (const [regex, script] of scripts) {
+
     text = text.replace(regex, word =>
       Sanscript.t(word, script, "iast")
     );
+
   }
 
   return text
+
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
+
+    // Remove punctuation and spaces
     .replace(/[^a-z]/g, "")
+
+    // Normalize common phonetic variations
     .replace(/dh/g, "d")
     .replace(/th/g, "t")
     .replace(/bh/g, "b")
@@ -83,6 +94,8 @@ function normalize(text) {
     .replace(/ch/g, "c")
     .replace(/sh/g, "s")
     .replace(/nj/g, "ny")
+
+    // Normalize repeated characters
     .replace(/(.)\1+/g, "$1");
 }
 
@@ -543,6 +556,13 @@ export function alignReferenceLyrics(
   ) {
     throw new Error("Alignment input too large");
   }
+console.log("[DP] INPUT", {
+  referenceLines: lines.length,
+  recognizedWords: words.length,
+
+  emptyNormalizedLines:
+    lines.filter(line => !line.normalized).length
+});
 
   // First pass
 
@@ -557,6 +577,22 @@ export function alignReferenceLyrics(
     ...line,
     id,
   }));
+
+  console.log("[DP] MATCH SUMMARY", {
+
+  matched: aligned.filter(
+    line => line.status === "matched"
+  ).length,
+
+  recovered: aligned.filter(
+    line => line.status === "recovered"
+  ).length,
+
+  unmatched: aligned.filter(
+    line => line.status === "unmatched"
+  ).length
+
+});
 
   // Calculate alignment statistics
 
