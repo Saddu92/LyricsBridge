@@ -311,11 +311,15 @@ log("Extracting audio");
 
 const proxyUrl = process.env.PROXY_URL?.trim();
 
+const isScrapeOpsAPI = proxyUrl?.includes(
+  "@proxy.scrapeops.io:5353"
+);
+
 const proxyArgs = proxyUrl
   ? [
       "--proxy",
       proxyUrl,
-      ...(new URL(proxyUrl).hostname === "proxy.scrapeops.io"
+      ...(isScrapeOpsAPI
         ? ["--no-check-certificates"]
         : [])
     ]
