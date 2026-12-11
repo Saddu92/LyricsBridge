@@ -290,10 +290,6 @@ function normalizeTrackName(text = "") {
 }
 
 
-// ==========================================
-// 7. SELECT BEST MATCHING TRACK
-// ==========================================
-
 function selectIntelligentTrack(
   results,
   query,
@@ -308,14 +304,12 @@ function selectIntelligentTrack(
   const expectedLanguage =
     detectExpectedLanguage(videoTitle);
 
-
   const candidates = results
 
+    // Consider ALL returned tracks with lyrics
     .filter(track =>
-
       track.syncedLyrics?.trim() ||
       track.plainLyrics?.trim()
-
     )
 
     .map(track => {
@@ -324,63 +318,52 @@ function selectIntelligentTrack(
         track.trackName || track.name || ""
       );
 
+      // ====================================
+      // 1. SONG TITLE MATCHING
+      // ====================================
 
-      // Title matching
+      let titleScore = 0;
 
-     // Title matching
+      if (
+        normalizedQuery &&
+        trackName === normalizedQuery
+      ) {
 
-let titleScore = 0;
+        titleScore = 100;
 
-// Exact match
-if (trackName === normalizedQuery) {
+      } else if (
 
-  titleScore = 100;
+        trackName.length >= 5 &&
+        normalizedQuery.length >= 5 &&
 
-}
+        (
+          normalizedQuery.includes(trackName) ||
+          trackName.includes(normalizedQuery)
+        )
 
-// Partial match in either direction
-else if (
+      ) {
 
-  trackName.length >= 5 &&
-
-  normalizedQuery.length >= 5 &&
-
-  (
-    normalizedQuery.includes(trackName) ||
-    trackName.includes(normalizedQuery)
-  )
-
-) {
-
-  titleScore = 75;
-
-}
-
-
-      // Duration matching
-
-      const difference = Math.abs(
-        track.duration - duration
-      );
-
-      let durationScore = 0;
-
-      if (difference <= 5) {
-
-        durationScore = 30;
-
-      } else if (difference <= 15) {
-
-        durationScore = 20;
-
-      } else if (difference <= 30) {
-
-        durationScore = 10;
+        titleScore = 75;
 
       }
 
+      // ====================================
+      // 2. DURATION DIFFERENCE
+      // ====================================
 
-      // Language matching
+      const trackDuration = Number(track.duration);
+
+      const difference =
+        Number.isFinite(trackDuration) &&
+        trackDuration > 0
+
+          ? Math.abs(trackDuration - duration)
+
+          : Infinity;
+
+      // ====================================
+      // 3. LANGUAGE MATCHING
+      // ====================================
 
       const lyricsText =
         track.plainLyrics ||
@@ -392,7 +375,7 @@ else if (
 
       const metadataLanguage =
         detectExpectedLanguage(
-          `${track.trackName} ${track.albumName}`
+          `${track.trackName || ""} ${track.albumName || ""}`
         );
 
       const detectedLanguage =
@@ -405,9 +388,7 @@ else if (
       const languageMismatch = Boolean(
 
         expectedLanguage &&
-
         comparableLanguage &&
-
         expectedLanguage !== detectedLanguage
 
       );
@@ -420,12 +401,22 @@ else if (
           ? 50
           : 0;
 
+      // ====================================
+      // 4. CHECK EXISTING SYNCHRONIZATION
+      // ====================================
 
-      // Prefer synchronized lyrics
+      const hasSyncedLyrics = Boolean(
+        track.syncedLyrics?.trim()
+      );
 
-      const syncedScore =
-        track.syncedLyrics?.trim() ? 20 : 0;
+      const directSync =
+        hasSyncedLyrics &&
+        Number.isFinite(difference) &&
+        !needsAlignment(track, duration);
 
+      // ====================================
+      // 5. FINAL CANDIDATE
+      // ====================================
 
       return {
 
@@ -433,38 +424,78 @@ else if (
 
         difference,
 
+        titleScore,
 
         languageMismatch,
 
-        titleScore,
+        detectedLanguage,
 
-        score:
-          titleScore +
-          durationScore +
-          languageScore +
-          syncedScore
+        hasSyncedLyrics,
+
+        directSync,
+
+        score: titleScore + languageScore
 
       };
 
     });
 
-
+  // ======================================
+  // 6. FILTER ONLY INCORRECT SONGS
+  // ======================================
 
   const validCandidates = candidates
-    .filter(item =>
-      !item.languageMismatch &&
-      item.titleScore >= 75 &&
-      item.difference <= 30
-    )
-    .map(item => ({
-      ...item,
 
-      directSync: !needsAlignment(
-        item.track,
-        duration
-      )
-    }))
+    .filter(item =>
+
+      !item.languageMismatch &&
+
+      item.titleScore >= 75
+
+    )
+
     .sort(compareLyricsCandidates);
+
+  // ======================================
+  // 7. DEBUG ALL MATCHING TRACKS
+  // ======================================
+
+  console.log(
+    "[LRCLIB] Search:",
+    query,
+    "| Video duration:",
+    duration
+  );
+
+  console.table(
+
+    validCandidates.map(item => ({
+
+      id: item.track.id,
+
+      song: item.track.trackName,
+
+      duration: item.track.duration,
+
+      difference: Number.isFinite(item.difference)
+        ? item.difference.toFixed(2)
+        : "Unknown",
+
+      titleScore: item.titleScore,
+
+      language: item.detectedLanguage,
+
+      synced: item.hasSyncedLyrics,
+
+      directSync: item.directSync
+
+    }))
+
+  );
+
+  // ======================================
+  // 8. SELECT BEST TRACK
+  // ======================================
 
   const selected = validCandidates[0];
 
@@ -476,30 +507,56 @@ else if (
     ? selected
     : selected.track;
 }
-
 function compareLyricsCandidates(a, b) {
 
-  // Priority 1: Valid existing synchronized lyrics
+  // ======================================
+  // 1. STRONGER SONG IDENTITY
+  // ======================================
+
+  if (a.titleScore !== b.titleScore) {
+
+    return b.titleScore - a.titleScore;
+
+  }
+
+  // ======================================
+  // 2. VALID EXISTING SYNCHRONIZATION
+  // ======================================
+
   if (a.directSync !== b.directSync) {
+
     return Number(b.directSync) -
            Number(a.directSync);
+
   }
 
-  // Priority 2: Closest duration for valid synced lyrics
-  if (a.directSync && b.directSync) {
-    return (
-      a.difference - b.difference ||
-      b.score - a.score
-    );
+  // ======================================
+  // 3. NEAREST DURATION
+  // ======================================
+
+  if (a.difference !== b.difference) {
+
+    return a.difference - b.difference;
+
   }
 
-  // Priority 3: Best reference for Sarvam alignment
-  return (
-    b.score - a.score ||
-    a.difference - b.difference
-  );
+  // ======================================
+  // 4. PREFER SYNCED ON EQUAL DURATION
+  // ======================================
+
+  if (a.hasSyncedLyrics !== b.hasSyncedLyrics) {
+
+    return Number(b.hasSyncedLyrics) -
+           Number(a.hasSyncedLyrics);
+
+  }
+
+  // ======================================
+  // 5. FINAL LANGUAGE / METADATA SCORE
+  // ======================================
+
+  return b.score - a.score;
 }
-
 
 // ==========================================
 // 8. DECIDE IF ALIGNMENT IS REQUIRED
