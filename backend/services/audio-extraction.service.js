@@ -1,8 +1,77 @@
 import { spawn } from "node:child_process";
-
+import redis from "../config/redis.js";
 const CHUNK_DURATION = 29;
 const CONCURRENCY = 3;
 const SAMPLE_RATE = 16000;
+
+const AUDIO_COOLDOWN_KEY = "lb:audio:youtube:cooldown:v1";
+const AUDIO_COOLDOWN_SECONDS = 60 * 60;
+
+let localCooldownUntil = 0;
+
+function createCooldownError(seconds) {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+
+  const error = new Error(
+    `Audio synchronization temporarily unavailable. ` +
+    `Try again in ${minutes} minutes.`
+  );
+
+  error.code = "YOUTUBE_RATE_LIMIT";
+  error.retryAfter = seconds;
+
+  return error;
+}
+
+// Check cooldown before downloading audio
+async function checkAudioCooldown() {
+  let remaining = Math.ceil(
+    (localCooldownUntil - Date.now()) / 1000
+  );
+
+  try {
+    const ttl = await redis.ttl(AUDIO_COOLDOWN_KEY);
+
+    remaining = Math.max(remaining, ttl);
+
+  } catch (error) {
+    console.warn(
+      "[Audio Cooldown] Redis check failed:",
+      error.message
+    );
+  }
+
+  if (remaining > 0) {
+    console.log(
+      `[Audio Cooldown] BLOCKED | ${remaining}s remaining`
+    );
+
+    throw createCooldownError(remaining);
+  }
+}
+
+// Activate cooldown after YouTube rate limiting
+async function activateAudioCooldown() {
+  localCooldownUntil =
+    Date.now() + AUDIO_COOLDOWN_SECONDS * 1000;
+
+  try {
+    await redis.set(
+      AUDIO_COOLDOWN_KEY,
+      "active",
+      { ex: AUDIO_COOLDOWN_SECONDS }
+    );
+  } catch (error) {
+    console.warn(
+      "[Audio Cooldown] Redis save failed:",
+      error.message
+    );
+  }
+
+  console.warn(
+    "[Audio Cooldown] ACTIVATED | 60 minutes"
+  );
+}
 
 // ==========================================
 // EXECUTE COMMAND IN MEMORY
@@ -29,6 +98,7 @@ function run(command, args, input = null) {
       reject(new Error(`${command} timed out`));
 
     }, 90000);
+   
 
     proc.stdout.on("data", chunk => {
 
@@ -87,16 +157,25 @@ function run(command, args, input = null) {
 
       if (code !== 0) {
 
-        console.error(
-          `[Process] FAILED | ${command}`,
-          stderr
-        );
+  console.error(
+    `[Process] FAILED | ${command}`,
+    stderr
+  );
 
-        return reject(new Error(
-          `${command} failed with exit code ${code}`
-        ));
+  const error = new Error(
+    `${command} failed with exit code ${code}`
+  );
 
-      }
+  if (
+    command === "yt-dlp" &&
+    /rate.limit|too many requests|HTTP Error 429/i.test(stderr)
+  ) {
+    error.code = "YOUTUBE_RATE_LIMIT";
+  }
+
+  return reject(error);
+
+}
 
       if (size === 0) {
 
@@ -327,16 +406,49 @@ const proxyArgs = proxyUrl
 
 log(`Network mode: ${proxyUrl ? "Proxy" : "Direct"}`);
 
-const audio = await run("yt-dlp", [
-  ...proxyArgs,
-  "--js-runtimes", "node",
-  "-f", "bestaudio",
-  "--no-playlist",
-  "--max-filesize", "64M",
-  "--no-progress",
-  "-o", "-",
-  URL,
-]);
+await checkAudioCooldown();
+
+let audio;
+
+try {
+
+  audio = await run("yt-dlp", [
+    ...proxyArgs,
+
+    "--js-runtimes", "node",
+
+    // Reduce request frequency
+    "--sleep-requests", "2",
+    "--sleep-interval", "5",
+    "--max-sleep-interval", "10",
+
+    // Avoid excessive retries
+    "--retries", "1",
+    "--extractor-retries", "1",
+
+    "-f", "bestaudio",
+    "--no-playlist",
+    "--max-filesize", "64M",
+    "--no-progress",
+    "-o", "-",
+    URL,
+  ]);
+
+} catch (error) {
+
+  if (error.code === "YOUTUBE_RATE_LIMIT") {
+
+    await activateAudioCooldown();
+
+    throw createCooldownError(
+      AUDIO_COOLDOWN_SECONDS
+    );
+
+  }
+
+  throw error;
+
+}
 
   // ========================================
   // 2. DECODE USING FFMPEG
