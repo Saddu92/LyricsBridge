@@ -65,9 +65,27 @@ function run(command, args, input = null) {
     // COLLECT ERROR OUTPUT
     // ======================================
 
-    proc.stderr.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-8000);
-    });
+   const processStarted = Date.now();
+
+proc.stderr.on("data", chunk => {
+
+  const message = chunk.toString();
+
+  stderr = (stderr + message).slice(-8000);
+
+  const elapsed = (
+    (Date.now() - processStarted) / 1000
+  ).toFixed(2);
+
+  if (command === "yt-dlp") {
+
+    console.log(
+      `[YT-DLP | ${elapsed}s] ${message.trim()}`
+    );
+
+  }
+
+});
 
     // ======================================
     // HANDLE PROCESS ERRORS
