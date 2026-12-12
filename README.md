@@ -14,6 +14,7 @@ tabs to search for their meaning.
 ![Status](https://img.shields.io/badge/status-Early%20Beta-orange)
 ![Backend](https://img.shields.io/badge/backend-Node.js-green)
 ![Cache](https://img.shields.io/badge/cache-Redis-red)
+[![Download LyricBridge](https://img.shields.io/badge/Download-LyricBridge%20Beta-blue?style=for-the-badge&logo=googlechrome)](https://github.com/Saddu92/LyricsBridge/releases/tag/v0.1.0-beta)
 
 ---
 
@@ -67,6 +68,7 @@ That's what inspired me to build LyricBridge.
 
 LyricBridge is currently available as an early beta
 through GitHub Releases.
+👉 [Download LyricBridge v0.1.0 Beta](https://github.com/Saddu92/LyricsBridge/releases/tag/v0.1.0-beta)
 
 ### Step 1 — Download the extension
 
@@ -110,8 +112,7 @@ New songs may require additional processing time.
 ---
 
 ## 🎬 Demo
-
-<!-- Add your demonstration video link here -->
+[Watch the working demonstration and installation walkthrough](https://drive.google.com/file/d/1RZCzyZSwlZvmCDyrieyNQuRmW_iWwuLt/view?usp=sharing)
 
 Watch the installation walkthrough and working demonstration
 to see LyricBridge in action.
