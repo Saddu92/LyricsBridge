@@ -175,13 +175,46 @@ console.log(
     // ========================================
     // 3. RUN TESTED V5 ALIGNMENT ENGINE
     // ========================================
+ // ========================================
+// 3. RUN TESTED V5 ALIGNMENT ENGINE
+// ========================================
 
-    const alignment = alignReferenceLyrics(
-      referenceLyrics,
-      transcription.words,
-      duration
-    );
+console.log("[DEBUG] Video ID:", videoId);
 
+console.log("[DEBUG] Title:", metadata.title);
+
+console.log("[DEBUG] Metadata language:", metadata.language);
+
+console.log("[DEBUG] Resolved language:", language);
+
+console.log(
+  "[DEBUG] Reference lyrics:",
+  referenceLyrics.slice(0, 10)
+);
+
+console.log(
+  "[DEBUG] Recognized words:",
+  transcription.words
+    .slice(0, 40)
+    .map(word => word.text)
+    .join(" ")
+);
+
+console.log(
+  "[DEBUG] Total reference lines:",
+  referenceLyrics.length
+);
+
+console.log(
+  "[DEBUG] Total recognized words:",
+  transcription.words.length
+);
+
+const alignment = alignReferenceLyrics(
+  referenceLyrics,
+  transcription.words,
+  duration
+);
     console.log(
       `[Alignment] DP DONE | ` +
       `${alignment.stats.processingTimeMs}ms`
