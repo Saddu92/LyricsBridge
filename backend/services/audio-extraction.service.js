@@ -426,7 +426,7 @@ try {
     "--retries", "1",
     "--extractor-retries", "1",
 
-    "-f", "bestaudio",
+   "-f", "bestaudio[abr<=70]/bestaudio",
     "--no-playlist",
     "--max-filesize", "64M",
     "--no-progress",
